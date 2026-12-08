@@ -1,0 +1,429 @@
+(function () {
+  'use strict';
+  const $ = (s, el) => (el || document).querySelector(s);
+  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const app = $('#app');
+
+  let D = null;           // alle gegevens
+  const ROLLEN = ['HI', 'Zeilcoach', 'Schipper', 'Instructeur', 'Kluscommissie', 'Anders'];
+  const SOORTEN = { ontbreekt: 'Ontbreekt', kapot: 'Kapot', 'werkt slecht': 'Werkt slecht' };
+  const OPLOSSING = { definitief: 'Definitief gerepareerd', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Lukt niet: onderdeel nodig' };
+  const STAAT = { open: 'Open', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Onderdeel nodig', gerepareerd: 'Gerepareerd' };
+
+  // ---------- gebruiker ----------
+  function user() { try { return JSON.parse(localStorage.getItem('vm_user')) || memUser; } catch (e) { return memUser; } }
+  let memUser = null;
+  function setUser(u) { memUser = u; try { localStorage.setItem('vm_user', JSON.stringify(u)); } catch (e) { } }
+
+  // ---------- tijd en weken ----------
+  const DAGEN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
+  const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function isoWeek(d) {
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
+    const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+    return { w: Math.ceil(((t - y0) / 86400000 + 1) / 7), y: t.getUTCFullYear() };
+  }
+  function weekLabel(date) {
+    const d = new Date(date), s = ymd(d);
+    const w = (D && D.weken || []).find(x => s >= x.van && s <= x.tot);
+    if (w) return w.label;
+    const iw = isoWeek(d);
+    return 'Week ' + iw.w + " '" + String(iw.y).slice(2);
+  }
+  function dag(date) { const d = new Date(date); return DAGEN[d.getDay()] + ' ' + d.getDate() + ' ' + MAANDEN[d.getMonth()]; }
+  function tijd(date) { const d = new Date(date); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  const nuWeek = () => weekLabel(new Date());
+
+  // ---------- domeinlogica ----------
+  const boot = (id) => D.boten.find(b => b.id === id);
+  const bootNaam = (b) => b ? b.type + ' · ' + b.nummer : 'Onbekende boot';
+  const locNaam = (id) => (D.locaties.find(l => l.id === id) || { naam: id }).naam;
+  const actief = (b) => !/uit de vloot/i.test(b.status || '');
+  function meldingenVan(id) { return D.meldingen.filter(m => m.bootId === id).sort((a, b) => a.datum < b.datum ? -1 : 1); }
+
+  function gebreken(id) {
+    const ms = meldingenVan(id), map = {};
+    ms.forEach(m => {
+      if (m.type === 'schade') map[m.id] = { m, staat: 'open', laatste: null, klus: {} };
+      if (m.type === 'reparatie') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.staat = m.oplossing === 'definitief' ? 'gerepareerd' : m.oplossing; g.laatste = m; });
+      if (m.type === 'klus') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.klus[m.actie] = m; });
+    });
+    return Object.values(map);
+  }
+  const openGebreken = (id) => gebreken(id).filter(g => g.staat !== 'gerepareerd');
+
+  function status(id) {
+    const ms = meldingenVan(id).filter(m => m.inzetbaar === 'ja' || m.inzetbaar === 'nee');
+    if (!ms.length) return { s: 'onbekend', m: null };
+    const m = ms[ms.length - 1];
+    return { s: m.inzetbaar === 'ja' ? 'ja' : 'nee', m };
+  }
+  const gecontroleerd = (id) => meldingenVan(id).some(m => m.type !== 'klus' && weekLabel(m.datum) === nuWeek());
+
+  // ---------- weergave-hulpjes ----------
+  function badge(st) {
+    if (st.s === 'ja') return '<span class="badge ok">Inzetbaar</span>';
+    if (st.s === 'nee') return '<span class="badge nee">Niet inzetbaar</span>';
+    return '<span class="badge onb">Status onbekend</span>';
+  }
+  const wie = (m) => esc(m.naam) + (m.rol ? ' (' + esc(m.rol) + ')' : '');
+  function header(title, sub, back) {
+    const u = user();
+    return `<header class="top"><div class="top-in">
+      ${back ? `<a class="back" href="${back}" aria-label="Terug">‹</a>` : `<a class="logo" href="#/">⛵</a>`}
+      <div class="tt"><div class="t1">${esc(title)}</div>${sub ? `<div class="t2">${esc(sub)}</div>` : ''}</div>
+      <a class="who" href="#/ik">${u ? esc(u.naam) : 'Wie ben je?'}</a></div></header>`;
+  }
+  function demoBanner() {
+    if (Api.LIVE) return D && D.offline ? '<div class="banner warn">Geen verbinding. Je ziet de laatst opgehaalde gegevens. Nieuwe meldingen worden verstuurd zodra je weer bereik hebt.</div>' : '';
+    return '<div class="banner">Demo: voorbeeldgegevens met verzonnen namen. Jouw meldingen worden alleen op dit apparaat bewaard. <a href="#/beheer">Demo herstellen</a></div>';
+  }
+  function nav(active) {
+    const l = D.locaties[0] ? D.locaties[0].id : '';
+    const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
+    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over')}${it('#/klussen', '<b>🔧</b>Klussen', 'klus')}${it('#/beheer', '<b>⚙</b>Beheer', 'beheer')}</nav>`;
+  }
+  function gebrekKaart(g, opts) {
+    opts = opts || {};
+    const m = g.m, b = boot(m.bootId);
+    const cls = { open: 'c-open', tijdelijk: 'c-tmp', onderdeel: 'c-part' }[g.staat] || '';
+    const extra = [];
+    if (g.laatste && g.staat !== 'open') extra.push(`${STAAT[g.staat]}: ${esc(g.laatste.beschrijving || '')} <span class="meta">${wie(g.laatste)} · ${weekLabel(g.laatste.datum)}</span>`);
+    if (g.klus.opgepakt) extra.push(`🔧 Opgepakt door ${wie(g.klus.opgepakt)} <span class="meta">${dag(g.klus.opgepakt.datum)}</span>`);
+    if (g.klus.besteld) extra.push(`📦 Onderdeel besteld${g.klus.besteld.beschrijving ? ': ' + esc(g.klus.besteld.beschrijving) : ''} <span class="meta">${wie(g.klus.besteld)} · ${dag(g.klus.besteld.datum)}</span>`);
+    return `<div class="card ${cls}">
+      ${opts.toonBoot ? `<a class="cb" href="#/boot/${esc(b.id)}">${esc(bootNaam(b))} <small>${esc(locNaam(b.locatie))}</small></a>` : ''}
+      <div class="ch"><b>${esc(SOORTEN[m.soort] || 'Gebrek')} · ${esc(m.onderdeel || 'Onbekend onderdeel')}</b><span class="pill p-${g.staat}">${STAAT[g.staat]}</span></div>
+      <div>${esc(m.beschrijving)}</div>
+      ${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto bij melding" data-zoom>` : ''}
+      <div class="meta">Gemeld door ${wie(m)} · ${dag(m.datum)} · ${weekLabel(m.datum)}</div>
+      ${extra.map(x => `<div class="sub">${x}</div>`).join('')}
+      ${opts.knoppen || ''}
+    </div>`;
+  }
+
+  // ---------- schermen ----------
+  function scrStart() {
+    const u = user();
+    const locs = D.locaties.map(l => {
+      const bs = D.boten.filter(b => b.locatie === l.id && actief(b));
+      const ja = bs.filter(b => status(b.id).s === 'ja').length, nee = bs.filter(b => status(b.id).s === 'nee').length;
+      return `<a class="loc" href="#/locatie/${l.id}"><div><b>${esc(l.naam)}</b><div class="meta">${bs.length} items in de vloot</div></div>
+        <div class="nums"><span class="n ok">${ja}</span><span class="n nee">${nee}</span></div></a>`;
+    }).join('');
+    const perType = {};
+    D.boten.filter(actief).forEach(b => (perType[b.type] = perType[b.type] || []).push(b));
+    const kiezen = Object.keys(perType).map(t => `<div class="tgroup"><div class="tl">${esc(t)}</div><div class="chips">${perType[t].map(b => {
+      const s = status(b.id).s; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
+    }).join('')}</div></div>`).join('');
+    app.innerHTML = header(cfgNaam(), 'Vinea Zeilscholen') + demoBanner() + `<main>
+      <section class="hero"><h1>Hoi${u ? ' ' + esc(u.naam) : ''}!</h1>
+      <p>Scan de QR-code op een boot om hem te bekijken of iets te melden. Hieronder kun je ook zelf een boot kiezen.</p>
+      <div class="meta">Het is nu: <b>${esc(nuWeek())}</b></div></section>
+      <h2>Locaties</h2>${locs}
+      <h2>Kies een boot</h2><p class="meta">Groen = inzetbaar, rood = niet inzetbaar, grijs = nog onbekend.</p>${kiezen}
+    </main>` + nav('start');
+  }
+  const cfgNaam = () => (window.APP_CONFIG && APP_CONFIG.NAAM) || 'Materiaaloverzicht';
+
+  function scrLocatie(lid) {
+    const bs = D.boten.filter(b => b.locatie === lid && actief(b));
+    const types = {};
+    bs.forEach(b => (types[b.type] = types[b.type] || []).push(b));
+    let tot = { n: 0, ja: 0, nee: 0, onb: 0, nc: 0 };
+    const rows = Object.keys(types).map(t => {
+      const L = types[t]; const c = { n: L.length, ja: 0, nee: 0, onb: 0, nc: 0 };
+      L.forEach(b => { const s = status(b.id).s; c[s === 'ja' ? 'ja' : s === 'nee' ? 'nee' : 'onb']++; if (!gecontroleerd(b.id)) c.nc++; });
+      Object.keys(tot).forEach(k => tot[k] += c[k === 'n' ? 'n' : k]);
+      const chips = L.map(b => `<a class="bchip s-${status(b.id).s}${gecontroleerd(b.id) ? '' : ' nc'}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`).join('');
+      return `<details class="trow"><summary><span class="tn">${esc(t)}</span><span class="tc">${c.n}</span><span class="tc"><i class="g">${c.ja}</i></span><span class="tc">${c.nee ? `<i class="r">${c.nee}</i>` : '–'}</span><span class="tc">${c.nc || '–'}</span></summary><div class="chips pad">${chips}</div></details>`;
+    }).join('');
+    const alle = bs.flatMap(b => openGebreken(b.id));
+    const nietInz = bs.filter(b => status(b.id).s === 'nee');
+    const onderdeel = alle.filter(g => g.staat === 'onderdeel');
+    const tijdelijk = alle.filter(g => g.staat === 'tijdelijk');
+    const wk = nuWeek();
+    const dezeWeek = D.meldingen.filter(m => { const b = boot(m.bootId); return b && b.locatie === lid && weekLabel(m.datum) === wk; });
+    const cnt = (t) => dezeWeek.filter(m => m.type === t).length;
+    const regel = (g) => { const b = boot(g.m.bootId); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${esc(g.m.onderdeel)}<span class="meta"> · sinds ${esc(weekLabel(g.m.datum))}${g.klus.besteld ? ' · besteld' : ''}</span></a>`; };
+    app.innerHTML = header('Overzicht ' + locNaam(lid), wk) + demoBanner() + `<main>
+      <div class="stats"><div><b>${tot.ja}</b><span>inzetbaar</span></div><div><b class="r">${tot.nee}</b><span>niet inzetbaar</span></div><div><b>${tot.n - tot.nc}/${tot.n}</b><span>deze week gecontroleerd</span></div></div>
+      <h2>Per boottype</h2>
+      <div class="ttable"><div class="thead"><span class="tn">Type</span><span class="tc">Totaal</span><span class="tc">Inzetbaar</span><span class="tc">Niet</span><span class="tc">Nog niet gecontroleerd</span></div>${rows}</div>
+      <p class="meta">Tik op een boottype om de boten te zien. Een gestippelde rand betekent: deze week nog niet gecontroleerd.</p>
+      <h2>Niet inzetbaar <small>wat is er nodig</small></h2>
+      ${nietInz.length ? nietInz.map(b => { const g = openGebreken(b.id); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${g.length ? g.map(x => esc(x.m.onderdeel) + ' (' + STAAT[x.staat].toLowerCase() + ')').join(', ') : 'zie bootpagina'}</a>`; }).join('') : '<p class="leeg">Alle boten zijn inzetbaar.</p>'}
+      <h2>Onderdeel nodig <small>bestellijst</small></h2>
+      ${onderdeel.length ? onderdeel.map(regel).join('') : '<p class="leeg">Niets te bestellen.</p>'}
+      <h2>Tijdelijk opgelost <small>nog echt maken</small></h2>
+      ${tijdelijk.length ? tijdelijk.map(regel).join('') : '<p class="leeg">Geen tijdelijke oplossingen.</p>'}
+      <h2>Deze week</h2>
+      <p>${cnt('schade')} schademeldingen · ${cnt('reparatie')} reparaties · ${cnt('controle')} controles</p>
+    </main>` + nav('over');
+  }
+
+  function scrBoot(id) {
+    const b = boot(id);
+    if (!b) { app.innerHTML = header('Niet gevonden', '', '#/') + `<main><p>Deze QR-code hoort niet bij een bekende boot (${esc(id)}).</p></main>`; return; }
+    const st = status(id), og = openGebreken(id);
+    const ms = meldingenVan(id).slice().reverse();
+    const perWeek = [];
+    ms.forEach(m => { const w = weekLabel(m.datum); let g = perWeek.find(x => x.w === w); if (!g) perWeek.push(g = { w, ms: [] }); g.ms.push(m); });
+    const ref = {}; D.meldingen.forEach(m => ref[m.id] = m);
+    const ev = (m) => {
+      let t, cls;
+      if (m.type === 'schade') { t = (SOORTEN[m.soort] || 'Schade') + ' · ' + m.onderdeel; cls = 'dmg'; }
+      else if (m.type === 'reparatie') { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (OPLOSSING[m.oplossing] || 'Reparatie') + ' · ' + (r.join(', ') || m.onderdeel || 'los'); cls = m.oplossing === 'definitief' ? 'fix' : 'tmp'; }
+      else if (m.type === 'controle') { t = 'Controle: alles in orde'; cls = 'ok'; }
+      else { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (m.actie === 'besteld' ? 'Onderdeel besteld' : 'Klus opgepakt') + ' · ' + r.join(', '); cls = 'klus'; }
+      return `<div class="ev ${cls}${m._wacht ? ' wacht' : ''}"><b>${esc(t)}</b>${m.beschrijving ? `<div>${esc(m.beschrijving)}</div>` : ''}${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto" data-zoom>` : ''}
+        <div class="meta">${wie(m)} · ${dag(m.datum)} ${tijd(m.datum)}${m.inzetbaar ? ' · inzetbaar: ' + m.inzetbaar : ''}${m._wacht ? ' · wordt nog verstuurd' : ''}</div></div>`;
+    };
+    app.innerHTML = header(bootNaam(b), locNaam(b.locatie) + ' · ' + b.sectie, '#/locatie/' + b.locatie) + demoBanner() + `<main>
+      <section class="status s-${st.s}">${badge(st)}
+        <div class="meta">${st.m ? 'Oordeel van ' + wie(st.m) + ' · ' + dag(st.m.datum) + ' · ' + weekLabel(st.m.datum) : 'Er is nog geen melding voor deze boot.'}</div>
+        <div class="meta">${gecontroleerd(id) ? '✓ Deze week bekeken' : '○ Deze week nog niet bekeken'}</div></section>
+      <div class="actions">
+        <a class="btn" href="#/boot/${esc(id)}/schade">+ Schademelding</a>
+        <a class="btn dark" href="#/boot/${esc(id)}/reparatie">✓ Reparatiemelding</a>
+        <a class="btn ghost" href="#/boot/${esc(id)}/controle">Gecontroleerd: alles in orde</a>
+      </div>
+      <h2>Open meldingen <small>${og.length}</small></h2>
+      ${og.length ? og.map(g => gebrekKaart(g)).join('') : '<p class="leeg">Geen openstaande meldingen.</p>'}
+      <h2>Geschiedenis</h2>
+      ${perWeek.length ? perWeek.map(g => `<div class="wk">${esc(g.w)}</div>${g.ms.map(ev).join('')}`).join('') : '<p class="leeg">Nog niets gemeld.</p>'}
+    </main>` + nav('');
+  }
+
+  // ---------- formulieren ----------
+  function vraagInzetbaar(def) {
+    return `<fieldset class="ask"><legend>Is de boot nu inzetbaar?</legend><div class="seg">
+      <label><input type="radio" name="inzetbaar" value="ja" ${def === 'ja' ? 'checked' : ''} required><span>Ja</span></label>
+      <label class="neeopt"><input type="radio" name="inzetbaar" value="nee" ${def === 'nee' ? 'checked' : ''}><span>Nee</span></label></div></fieldset>`;
+  }
+  const fotoVeld = () => `<label class="fld">Foto (optioneel)<input type="file" name="foto" accept="image/*"><div class="fprev"></div></label>`;
+  function onderdeelVeld(b) {
+    const lijst = (D.onderdelen[b.type] || []).slice();
+    return `<label class="fld">Onderdeel<select name="onderdeel" required><option value="">Kies een onderdeel…</option>${lijst.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__anders">Anders: zelf invullen…</option></select></label>
+      <label class="fld anders hidden">Welk onderdeel?<input name="onderdeel_anders" placeholder="Bijvoorbeeld: klemmetje voorlandvast"></label>`;
+  }
+
+  function eisGebruiker(next) {
+    if (user()) return true;
+    location.hash = '#/ik?terug=' + encodeURIComponent(next || location.hash);
+    return false;
+  }
+
+  function scrForm(id, soort, q) {
+    if (!eisGebruiker()) return;
+    const b = boot(id); if (!b) return scrBoot(id);
+    const u = user(), og = openGebreken(id);
+    let body = '';
+    if (soort === 'schade') {
+      body = `<fieldset><legend>Wat is er aan de hand?</legend><div class="seg">${Object.keys(SOORTEN).map((k, i) => `<label><input type="radio" name="soort" value="${k}" ${i === 1 ? 'checked' : ''}><span>${SOORTEN[k]}</span></label>`).join('')}</div></fieldset>
+        ${onderdeelVeld(b)}
+        <label class="fld">Beschrijving<textarea name="beschrijving" rows="4" required placeholder="Wat is er precies mis? Tip: tik op de microfoon van je toetsenbord om in te spreken."></textarea></label>
+        ${fotoVeld()}${vraagInzetbaar('')}`;
+    } else if (soort === 'reparatie') {
+      const pre = (q.get('ref') || '').split(',');
+      body = `<fieldset><legend>Welke melding los je op?</legend>${og.length ? og.map(g => `<label class="opt"><input type="checkbox" name="refs" value="${esc(g.m.id)}" ${pre.includes(g.m.id) ? 'checked' : ''}><span><b>${esc(g.m.onderdeel)}</b> · ${esc(g.m.beschrijving)}<br><small>${STAAT[g.staat]} · ${wie(g.m)} · ${esc(weekLabel(g.m.datum))}</small></span></label>`).join('') : '<p class="leeg">Er staan geen meldingen open.</p>'}
+        <label class="opt"><input type="checkbox" name="los" value="1" ${og.length ? '' : 'checked'}><span>Iets anders gerepareerd dat niet gemeld was</span></label></fieldset>
+        <div class="losdeel ${og.length ? 'hidden' : ''}">${onderdeelVeld(b)}</div>
+        <fieldset><legend>Hoe is het opgelost?</legend><div class="seg col">${Object.keys(OPLOSSING).map((k, i) => `<label><input type="radio" name="oplossing" value="${k}" ${i === 0 ? 'checked' : ''}><span>${OPLOSSING[k]}</span></label>`).join('')}</div></fieldset>
+        <label class="fld">Wat heb je gedaan?<textarea name="beschrijving" rows="3" required placeholder="Bijvoorbeeld: nieuwe joystick uit de werkplaats gemonteerd."></textarea></label>
+        ${fotoVeld()}${vraagInzetbaar('')}`;
+    } else {
+      body = `<p>Je bevestigt dat je de boot hebt nagelopen en geen nieuwe gebreken hebt gevonden.</p>
+        ${og.length ? `<div class="meta">Nog open op deze boot:</div>${og.map(g => `<div class="mini c-${g.staat}">${esc(g.m.onderdeel)} · ${STAAT[g.staat]}</div>`).join('')}` : ''}
+        <label class="fld">Opmerking (optioneel)<input name="beschrijving" placeholder="Bijvoorbeeld: tape zit nog goed"></label>
+        ${vraagInzetbaar('ja')}`;
+    }
+    const titel = { schade: 'Schademelding', reparatie: 'Reparatiemelding', controle: 'Controle' }[soort];
+    app.innerHTML = header(titel, bootNaam(b), '#/boot/' + id) + `<main><form class="form" novalidate>${body}
+      <div class="by">Melding door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · ${esc(nuWeek())} · <a href="#/ik?terug=${encodeURIComponent(location.hash)}">wijzig</a></div>
+      <div class="err hidden"></div>
+      <button class="btn" type="submit">Opslaan</button></form></main>`;
+    const f = $('form');
+    bindOnderdeel(f);
+    const los = $('[name=los]', f);
+    if (los) los.addEventListener('change', () => $('.losdeel', f).classList.toggle('hidden', !los.checked));
+    bindFoto(f);
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), err = $('.err', f);
+      const fout = (t) => { err.textContent = t; err.classList.remove('hidden'); err.scrollIntoView({ block: 'center' }); };
+      const m = { bootId: id, week: nuWeek(), type: soort, naam: u.naam, rol: u.rol, beschrijving: (fd.get('beschrijving') || '').trim(), inzetbaar: fd.get('inzetbaar') || '', refs: [], soort: '', onderdeel: '', oplossing: '', actie: '', foto: f._foto || '' };
+      if (!m.inzetbaar) return fout('Geef aan of de boot nu inzetbaar is.');
+      if (soort === 'schade') {
+        m.soort = fd.get('soort'); m.onderdeel = leesOnderdeel(fd);
+        if (!m.onderdeel) return fout('Kies het onderdeel, of vul het zelf in.');
+        if (!m.beschrijving) return fout('Beschrijf kort wat er mis is.');
+      }
+      if (soort === 'reparatie') {
+        m.refs = fd.getAll('refs'); m.oplossing = fd.get('oplossing');
+        if (fd.get('los')) { m.onderdeel = leesOnderdeel(fd); if (!m.onderdeel) return fout('Kies welk onderdeel je hebt gerepareerd.'); }
+        if (!m.refs.length && !fd.get('los')) return fout('Kies welke melding je oplost, of vink "iets anders gerepareerd" aan.');
+        if (!m.beschrijving) return fout('Beschrijf kort wat je hebt gedaan.');
+      }
+      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Bezig met opslaan…';
+      const r = await Api.addMelding(m);
+      await herlaad();
+      toast(r.wachtrij ? 'Bewaard. Wordt verstuurd zodra je bereik hebt.' : 'Melding opgeslagen');
+      location.hash = '#/boot/' + id;
+    });
+  }
+  function bindOnderdeel(f) {
+    $$('select[name=onderdeel]', f).forEach(s => s.addEventListener('change', () => $('.anders', f).classList.toggle('hidden', s.value !== '__anders')));
+  }
+  function leesOnderdeel(fd) { const v = fd.get('onderdeel'); return v === '__anders' ? (fd.get('onderdeel_anders') || '').trim() : (v || ''); }
+  function bindFoto(f) {
+    const inp = $('input[type=file]', f); if (!inp) return;
+    inp.addEventListener('change', async () => {
+      const file = inp.files[0]; if (!file) return;
+      const prev = $('.fprev', f); prev.textContent = 'Foto verkleinen…';
+      f._foto = await verklein(file, 1000, 0.6);
+      prev.innerHTML = `<img src="${f._foto}" alt="Voorbeeld"><small>${Math.round(f._foto.length * 0.75 / 1024)} kB</small>`;
+    });
+  }
+  function verklein(file, max, q) {
+    return new Promise((res) => {
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', q));
+      };
+      img.onerror = () => res('');
+      img.src = url;
+    });
+  }
+
+  function scrIk(q) {
+    const u = user() || { naam: '', rol: '' };
+    const terug = q.get('terug') || '#/';
+    app.innerHTML = header('Wie ben je?', '', user() ? terug : '') + `<main><form class="form">
+      <p>Vul één keer je naam en rol in. Je telefoon onthoudt dit, en het komt bij elke melding te staan zodat anderen weten wie ze kunnen bellen.</p>
+      <label class="fld">Naam<input name="naam" value="${esc(u.naam)}" required autocomplete="given-name" placeholder="Voornaam en eventueel achternaam"></label>
+      <fieldset><legend>Rol</legend><div class="seg wrap">${ROLLEN.map(r => `<label><input type="radio" name="rol" value="${r}" ${u.rol === r ? 'checked' : ''} required><span>${r}</span></label>`).join('')}</div></fieldset>
+      <div class="meta">Week: <b>${esc(nuWeek())}</b> (gaat automatisch)</div>
+      <div class="err hidden"></div>
+      <button class="btn" type="submit">Verder</button></form></main>`;
+    $('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim(), rol = fd.get('rol');
+      if (!naam || !rol) { const er = $('.err'); er.textContent = 'Vul je naam in en kies je rol.'; er.classList.remove('hidden'); return; }
+      setUser({ naam, rol }); location.hash = terug;
+    });
+  }
+
+  function scrKlussen(q) {
+    const loc = q.get('loc') || '', filt = q.get('f') || 'alle';
+    let lijst = D.boten.filter(b => actief(b) && (!loc || b.locatie === loc)).flatMap(b => openGebreken(b.id));
+    const nietInz = (g) => status(g.m.bootId).s === 'nee';
+    const F = { alle: () => true, nee: nietInz, onderdeel: g => g.staat === 'onderdeel', tijdelijk: g => g.staat === 'tijdelijk', vrij: g => !g.klus.opgepakt };
+    lijst = lijst.filter(F[filt] || F.alle);
+    lijst.sort((a, b) => (nietInz(b) - nietInz(a)) || (a.m.datum < b.m.datum ? -1 : 1));
+    const fl = (k, t) => `<a class="fchip ${filt === k ? 'on' : ''}" href="#/klussen?f=${k}${loc ? '&loc=' + loc : ''}">${t}</a>`;
+    const u = user();
+    app.innerHTML = header('Klussenlijst', 'Voor de kluscommissie') + demoBanner() + `<main>
+      <p>Alle openstaande gebreken, met de boten die niet inzetbaar zijn bovenaan. Pak een klus op, meld dat een onderdeel besteld is of meld de reparatie.</p>
+      <div class="filters">${fl('alle', 'Alles')}${fl('nee', 'Boot niet inzetbaar')}${fl('onderdeel', 'Onderdeel nodig')}${fl('tijdelijk', 'Tijdelijk opgelost')}${fl('vrij', 'Nog niet opgepakt')}</div>
+      ${D.locaties.length > 1 ? `<div class="filters">${['', ...D.locaties.map(l => l.id)].map(l => `<a class="fchip ${loc === l ? 'on' : ''}" href="#/klussen?f=${filt}${l ? '&loc=' + l : ''}">${l ? esc(locNaam(l)) : 'Alle locaties'}</a>`).join('')}</div>` : ''}
+      <div class="meta">${lijst.length} klussen</div>
+      ${lijst.map(g => gebrekKaart(g, {
+        toonBoot: true, knoppen: `<div class="kb">${nietInz(g) ? '<span class="pill p-nee">Boot niet inzetbaar</span>' : ''}
+          ${g.klus.opgepakt ? '' : `<button class="sbtn" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">🔧 Ik pak dit op</button>`}
+          ${g.klus.besteld ? '' : `<button class="sbtn" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">📦 Onderdeel besteld</button>`}
+          <a class="sbtn" href="#/boot/${esc(g.m.bootId)}/reparatie?ref=${esc(g.m.id)}">✓ Gerepareerd</a></div>`
+      })).join('') || '<p class="leeg">Geen klussen met dit filter.</p>'}
+    </main>` + nav('klus');
+    $$('[data-actie]').forEach(bt => bt.addEventListener('click', async () => {
+      if (!eisGebruiker()) return;
+      const actie = bt.dataset.actie;
+      const notitie = await vraag(actie === 'besteld' ? 'Onderdeel besteld' : 'Klus oppakken', actie === 'besteld' ? 'Wat is er besteld, en wanneer wordt het geleverd? (optioneel)' : 'Opmerking (optioneel), bijvoorbeeld wanneer je het doet');
+      if (notitie === null) return;
+      bt.disabled = true;
+      const uu = user();
+      await Api.addMelding({ bootId: bt.dataset.boot, week: nuWeek(), type: 'klus', actie, refs: [bt.dataset.ref], naam: uu.naam, rol: uu.rol, beschrijving: notitie.trim(), inzetbaar: '', soort: '', onderdeel: '', oplossing: '', foto: '' });
+      await herlaad(); toast(actie === 'besteld' ? 'Gemarkeerd als besteld' : 'Klus staat op jouw naam'); route();
+    }));
+  }
+
+  function scrBeheer(q) {
+    const loc = q.get('loc') || (D.locaties[0] || {}).id, type = q.get('type') || '';
+    const base = location.origin + location.pathname.replace(/index\.html$/, '');
+    const bs = D.boten.filter(b => actief(b) && b.locatie === loc && (!type || b.type === type));
+    const types = [...new Set(D.boten.filter(b => b.locatie === loc).map(b => b.type))];
+    app.innerHTML = header('Beheer', 'QR-codes en instellingen') + demoBanner() + `<main class="beheer">
+      <section class="noprint">
+        <h2>QR-stickers printen</h2>
+        <p>Elke QR-code verwijst naar <span class="mono">${esc(base)}?b=…</span> met het nummer van de boot. Een nieuwe boot voeg je toe in de Google Sheet (tabblad "Boten"). Daarna staat hij hier en kun je zijn sticker printen.</p>
+        <div class="filters">${D.locaties.map(l => `<a class="fchip ${loc === l.id ? 'on' : ''}" href="#/beheer?loc=${l.id}">${esc(l.naam)}</a>`).join('')}</div>
+        <div class="filters"><a class="fchip ${!type ? 'on' : ''}" href="#/beheer?loc=${loc}">Alle types</a>${types.map(t => `<a class="fchip ${type === t ? 'on' : ''}" href="#/beheer?loc=${loc}&type=${encodeURIComponent(t)}">${esc(t)}</a>`).join('')}</div>
+        <button class="btn" onclick="window.print()">Print ${bs.length} stickers</button>
+      </section>
+      <div class="stickers">${bs.map(b => `<div class="stk"><div class="qr" data-url="${esc(base + '?b=' + encodeURIComponent(b.id))}"></div><b>${esc(bootNaam(b))}</b><small>${esc(locNaam(b.locatie))} · scan om te melden</small></div>`).join('')}</div>
+      <section class="noprint">
+        <h2>Gegevens</h2>
+        ${Api.LIVE ? `<p>De app is gekoppeld aan de Google Sheet. Boten, onderdelen en weken pas je daar aan.</p>` :
+        `<p>Dit is de demo. Wil je opnieuw beginnen met de voorbeeldmeldingen?</p><button class="btn ghost" id="reset">Demo herstellen</button>`}
+        <p class="meta">${D.boten.length} items · ${D.meldingen.length} meldingen · ${D.weken.length} weken in het rooster</p>
+      </section>
+    </main>` + nav('beheer');
+    $$('.qr').forEach(el => {
+      if (!window.qrcode) { el.textContent = 'QR'; return; }
+      const qr = qrcode(0, 'M'); qr.addData(el.dataset.url); qr.make();
+      el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    });
+    const r = $('#reset'); if (r) r.addEventListener('click', async () => { if (!(await vraag('Demo herstellen', '', 'Alle meldingen die je in de demo hebt gemaakt worden gewist.'))) return; Api.resetDemo(); await herlaad(); toast('Demo hersteld'); route(); });
+  }
+
+  // ---------- algemeen ----------
+  function vraag(titel, placeholder, tekst) {
+    return new Promise((res) => {
+      const o = document.createElement('div'); o.className = 'modal';
+      o.innerHTML = `<form class="mbox"><b>${esc(titel)}</b>${tekst ? `<p>${esc(tekst)}</p>` : ''}${placeholder ? `<textarea rows="3" placeholder="${esc(placeholder)}"></textarea>` : ''}
+        <div class="mrow"><button type="button" class="btn ghost" data-x>Annuleren</button><button class="btn" type="submit">${placeholder ? 'Opslaan' : 'Doorgaan'}</button></div></form>`;
+      document.body.appendChild(o);
+      const ta = $('textarea', o); if (ta) ta.focus();
+      $('[data-x]', o).onclick = () => { o.remove(); res(null); };
+      $('form', o).onsubmit = (e) => { e.preventDefault(); const v = ta ? ta.value : 'ok'; o.remove(); res(v || (ta ? '' : 'ok')); };
+    });
+  }
+  function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
+  async function herlaad() { D = await Api.getAll(); }
+
+  function route() {
+    const h = location.hash.slice(1) || '/';
+    const [p, qs] = h.split('?'); const q = new URLSearchParams(qs || '');
+    const seg = p.split('/').filter(Boolean);
+    window.scrollTo(0, 0);
+    if (!seg.length) return scrStart();
+    if (seg[0] === 'locatie') return scrLocatie(seg[1]);
+    if (seg[0] === 'boot' && seg[2]) return scrForm(decodeURIComponent(seg[1]), seg[2], q);
+    if (seg[0] === 'boot') return scrBoot(decodeURIComponent(seg[1]));
+    if (seg[0] === 'ik') return scrIk(q);
+    if (seg[0] === 'klussen') return scrKlussen(q);
+    if (seg[0] === 'beheer') return scrBeheer(q);
+    scrStart();
+  }
+
+  document.addEventListener('click', (e) => {
+    const z = e.target.closest('[data-zoom]');
+    if (z) { const o = document.createElement('div'); o.className = 'zoom'; o.innerHTML = `<img src="${z.src}" alt="">`; o.onclick = () => o.remove(); document.body.appendChild(o); }
+  });
+
+  (async function start() {
+    app.innerHTML = '<div class="laden">Laden…</div>';
+    try { await herlaad(); }
+    catch (e) { app.innerHTML = '<main><p class="err">De gegevens konden niet worden geladen. Controleer je verbinding en probeer het opnieuw.</p></main>'; return; }
+    const b = new URLSearchParams(location.search).get('b');
+    if (b) { history.replaceState(null, '', location.pathname + '#/boot/' + encodeURIComponent(b)); }
+    window.addEventListener('hashchange', route);
+    route();
+  })();
+})();

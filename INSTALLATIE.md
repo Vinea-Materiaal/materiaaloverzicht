@@ -1,0 +1,23 @@
+# De Google Sheet koppelen (ongeveer 10 minuten)
+
+Doe dit ingelogd met het aparte Google-account van het materiaaloverzicht.
+
+1. Ga naar sheets.new en noem de sheet **Materiaaloverzicht**.
+2. Kies in het menu **Extensies > Apps Script**.
+3. Verwijder wat er in `Code.gs` staat en plak de volledige inhoud van `apps-script/Code.gs`. Klik op het diskette-icoon (Opslaan).
+4. Kies bovenin bij de functies **installeer** en klik op **Uitvoeren**.
+   Google vraagt toestemming: kies het account, klik op **Geavanceerd** > **Ga naar … (onveilig)** > **Toestaan**. Dat "onveilig" staat er omdat het je eigen script is dat Google niet heeft gecontroleerd.
+   De sheet krijgt nu de tabbladen Locaties, Boten, Onderdelen, Weken en Meldingen, gevuld met de boten van Us Hiem. In je Drive staat een map "Materiaaloverzicht foto's".
+5. Klik rechtsboven op **Implementeren > Nieuwe implementatie**. Kies bij het tandwiel **Web-app**.
+   - Beschrijving: `v1`
+   - Uitvoeren als: **Ik**
+   - Wie heeft toegang: **Iedereen**
+   Klik op **Implementeren** en kopieer de **URL van de web-app** (eindigt op `/exec`).
+6. Stuur die URL naar Claude. Die zet hem in `docs/js/config.js`, en dan is de site live gekoppeld.
+
+## Later aanpassen
+- **Boot toevoegen:** nieuwe rij in tabblad Boten (ID zoals `HIEM-VAGO-8`). Sticker printen via Beheer op de site.
+- **Boot uit de vloot:** zet de status op `uit de vloot`. De geschiedenis blijft bewaard.
+- **Foute melding:** zet in tabblad Meldingen in de kolom `verborgen` een `x`.
+- **Weekrooster:** tabblad Weken, één rij per week met begin- en einddatum.
+- **Script gewijzigd?** Implementeren > Implementaties beheren > potloodje > Versie: Nieuwe versie > Implementeren. De URL blijft dan hetzelfde.
