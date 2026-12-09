@@ -171,7 +171,7 @@
     return `<header class="top"><div class="top-in">
       ${back ? `<a class="back" href="${back}" aria-label="Terug">‹</a>` : `<a class="logo" href="#/" aria-label="Start"><img src="img/vinea-logo-wit.svg" alt="Vinea"></a>`}
       <div class="tt"><div class="t1">${esc(title)}</div>${sub ? `<div class="t2">${esc(sub)}</div>` : ''}</div>
-      ${location.hash.indexOf('#/ik') === 0 ? '' : `<a class="who" href="#/ik">${u ? esc(u.naam) : 'Wie ben je?'}</a>`}</div></header>`;
+      <a class="who" href="#/ik">${u ? esc(u.naam) : 'Wie ben je?'}</a></div></header>`;
   }
   function demoBanner() {
     if (Api.LIVE) return D && D.offline ? '<div class="banner warn">Geen verbinding. Je ziet de laatst opgehaalde gegevens. Nieuwe meldingen worden verstuurd zodra je weer bereik hebt.</div>' : '';
@@ -544,7 +544,7 @@
     const u = user() || { naam: '', rol: '' };
     const terug = q.get('terug') || '#/';
     const niv = NIVNAAM[niveau()];
-    app.innerHTML = header('Wie ben je?', '', user() && niveau() ? terug : '') + `<main>
+    app.innerHTML = header('Inloggen', '', user() && niveau() ? terug : '') + `<main>
       ${user() ? `<div class="ingelogd">Ingelogd als <b>${esc(u.naam)}</b> (${esc(u.rol)})<br><span class="meta">Toegang: ${niv}</span></div>` : (niveau() ? `<div class="ingelogd"><span class="meta">Toegang op deze telefoon: ${niv}</span></div>` : '')}
       <form class="form">
       <p>Vul één keer je naam en rol in. Je telefoon onthoudt dit, en het komt bij elke melding te staan zodat anderen weten wie ze kunnen bellen.</p>
