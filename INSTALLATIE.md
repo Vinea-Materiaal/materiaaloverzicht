@@ -26,6 +26,6 @@ Doe dit ingelogd met het aparte Google-account van het materiaaloverzicht.
 Nieuw: de toegangscodes staan in de sheet en worden door het script gecontroleerd, boten kunnen verplaatst worden, en meerdere meldingen kunnen in één keer worden opgeslagen.
 1. Open de sheet › Extensies › Apps Script.
 2. Selecteer alles in `Code.gs` (Ctrl+A), plak de nieuwe versie uit `apps-script/Code.gs` en sla op.
-3. Kies bovenin de functie **instellingen_** en klik op Uitvoeren. Er komt een tabblad **Instellingen** met de kadercode en beheercode. Pas de codes daar aan naar nieuwe, eigen codes.
+3. Kies bovenin de functie **instellingenAanmaken** en klik op Uitvoeren. Er komt een tabblad **Instellingen** met de kadercode en beheercode. Pas de codes daar aan naar nieuwe, eigen codes.
 4. Implementeren › Implementaties beheren › potloodje › Versie: **Nieuwe versie** › Implementeren. De URL blijft hetzelfde.
 5. Iedereen met een code moet die daarna één keer opnieuw invullen op de site.

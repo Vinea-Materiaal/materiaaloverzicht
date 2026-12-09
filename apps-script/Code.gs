@@ -102,6 +102,9 @@ function niveau_(code) {
   if (code === s.kadercode) return 1;
   return 0;
 }
+// Eenmalig uitvoeren na de update: maakt het tabblad Instellingen aan (als het er nog niet is).
+function instellingenAanmaken() { instellingen_(); return 'Klaar'; }
+
 // Vertraging na een foute code, tegen raden
 function foutPoging_() { Utilities.sleep(1500); }
 
