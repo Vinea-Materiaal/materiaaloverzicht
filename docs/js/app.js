@@ -73,7 +73,7 @@
   }
   // ---------- welkom (zonder code) ----------
   function scrWelkom(terug) {
-    app.innerHTML = `<main class="welkom"><div class="wk-logo">⛵</div>
+    app.innerHTML = `<main class="welkom"><img class="wk-logo" src="img/vinea-logo.svg" alt="Vinea">
       <h1>Welkom op de materiaalbeheersite van Vinea Zeilscholen</h1>
       <p>Hier houden instructeurs en staf van Vinea bij hoe het met de boten en het materiaal gaat.</p>
       <a class="btn" href="#/ik?terug=${encodeURIComponent(terug || '#/')}">Ik ben instructeur of staf bij Vinea</a>
