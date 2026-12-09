@@ -138,14 +138,14 @@
     const perType = {};
     D.boten.filter(actief).forEach(b => (perType[b.type] = perType[b.type] || []).push(b));
     const kiezen = Object.keys(perType).map(t => `<div class="tgroup"><div class="tl">${esc(t)}</div><div class="chips">${perType[t].map(b => {
-      const s = kader() ? status(b.id).s : 'onbekend'; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
+      const s = status(b.id).s; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
     }).join('')}</div></div>`).join('');
     app.innerHTML = header(cfgNaam(), 'Vinea Zeilscholen') + demoBanner() + `<main>
       <section class="hero"><h1>Hoi${u ? ' ' + esc(u.naam) : ''}!</h1>
       <p>Scan de QR-code op een boot om hem te bekijken of iets te melden. Hieronder kun je ook zelf een boot kiezen.</p>
       <div class="meta">Het is nu: <b>${esc(nuWeek())}</b></div></section>
       ${kader() ? '<h2>Locaties</h2>' + locs : ''}
-      <h2>Kies een boot</h2><p class="meta">${kader() ? 'Groen = inzetbaar, rood = niet inzetbaar, grijs = nog onbekend.' : 'Geen QR-code bij de hand? Tik hier op het nummer van de boot.'}</p>${kiezen}
+      <h2>Kies een boot</h2><p class="meta">Groen = inzetbaar · Rood = niet inzetbaar · Grijs = nog niet bekend. Tik op een nummer om de boot te openen.</p>${kiezen}
       ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
     </main>` + nav('start');
   }
