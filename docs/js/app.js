@@ -280,7 +280,7 @@
       let t, cls;
       if (m.type === 'schade') { t = (SOORTEN[m.soort] || 'Schade') + ' · ' + m.onderdeel; cls = 'dmg'; }
       else if (m.type === 'reparatie') { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (OPLOSSING[m.oplossing] || 'Reparatie') + ' · ' + (r.join(', ') || m.onderdeel || 'los'); cls = m.oplossing === 'definitief' ? 'fix' : 'tmp'; }
-      else if (m.type === 'controle') { t = 'Controle: alles in orde'; cls = 'ok'; }
+      else if (m.type === 'controle') { t = m.soort === 'bootcontrole' ? 'Bootcontrole' : 'Controle: alles in orde'; cls = m.soort === 'bootcontrole' && /niet in orde/i.test(m.beschrijving || '') ? 'tmp' : 'ok'; }
       else if (m.type === 'verplaatsing') { t = 'Verplaatst van ' + locNaam(m.soort) + ' naar ' + locNaam(m.actie); cls = 'verpl'; }
       else { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = ({ besteld: 'Onderdeel besteld', opgepakt: 'Klus opgepakt', teruggegeven: 'Klus teruggegeven' }[m.actie] || 'Klus') + ' · ' + r.join(', '); cls = 'klus'; }
       return `<div class="ev ${cls}${m._wacht ? ' wacht' : ''}"><b>${esc(t)}</b>${m.beschrijving ? `<div>${esc(m.beschrijving)}</div>` : ''}${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto" data-zoom>` : ''}
@@ -293,7 +293,7 @@
       <div class="actions">
         <a class="btn" href="#/boot/${esc(id)}/schade">+ Schademelding</a>
         <a class="btn dark" href="#/boot/${esc(id)}/reparatie">✓ Reparatiemelding</a>
-        <a class="btn ghost" href="#/boot/${esc(id)}/controle">Gecontroleerd: alles in orde</a>
+        <a class="btn ghost" href="#/boot/${esc(id)}/controle">Bootcontrole</a>
         ${beheer() ? `<a class="btn ghost" href="#/verplaatsen?boot=${encodeURIComponent(id)}">⇄ Verplaatsen naar andere locatie</a>` : ''}
       </div>
       <h2>Open meldingen <small>${og.length}</small></h2>
@@ -381,6 +381,127 @@
       location.hash = '#/boot/' + id;
     });
   }
+  // ---------- bootcontrole met checklist ----------
+  const KAT = ['Drijvers', 'Trampoline', 'Roerbladen', 'Joystick', 'Want / stagen', 'Voorstag', 'Grootzeil', 'Grootschoot', 'Fokkenschoot', 'Trapeze'];
+  const ZB = ['Romp', 'Lensdop', 'Roer', 'Zwaard', 'Want / stagen', 'Grootzeil', 'Grootschoot', 'Fokkenschoot', 'Hangbanden'];
+  const MOTOR = ['Starter / trekkoord', 'Dodemansknop', 'Schakelbak', 'Koelwater', 'Schroef', 'Brandstofleiding'];
+  const CHECKLIST = {
+    'Optimist': ['Drijfzakken', 'Romp', 'Roer', 'Zwaard', 'Schoot'],
+    'Open Bic': ['Romp', 'Roer', 'Zwaard', 'Mast', 'Schoot'],
+    'Laser Pico': ['Romp', 'Lensdop', 'Roer', 'Zwaard', 'Mast', 'Grootschoot'],
+    'Topaz Uno': ZB, 'Topaz Tres': ZB, 'RS Feva': ZB, 'Laser Vago': ZB, 'Bahia': ZB,
+    'Valk': ['Romp', 'Lensdop', 'Roer', 'Zwaard', 'Want / stagen', 'Grootzeil', 'Val', 'Grootschoot', 'Fokkenschoot', 'Anker'],
+    'Topaz 16': KAT, 'Topaz 14': KAT, 'Dart 16': KAT,
+    'Hobie T1': ['Drijvers', 'Trampoline', 'Roerbladen', 'Joystick', 'Crossbar', 'Want / stagen', 'Grootzeil', 'Grootschoot'],
+    'Hobie Catsy': ['Drijvers', 'Trampoline', 'Roerbladen', 'Joystick', 'Want / stagen', 'Grootzeil', 'Grootschoot'],
+    'Surfset': ['Plank', 'Mastvoet', 'Vin', 'Uphaul', 'Zeil'],
+    'Motorboot': ['Romp', 'Lek', 'Stuur', 'Brandstoftank', 'Anker', 'Peddel', 'Landvast'],
+    'Buitenboordmotor': MOTOR
+  };
+  function checklist(type) {
+    if (CHECKLIST[type]) return CHECKLIST[type];
+    if (/^Motor /.test(type)) return MOTOR;
+    return (D.onderdelen[type] || []).slice(0, 8);
+  }
+  let smNr = 0;
+  function smBlok(b, punt, verwijderbaar) {
+    const n = ++smNr, lijst = (D.onderdelen[b.type] || []).slice();
+    if (punt && !lijst.includes(punt)) lijst.unshift(punt);
+    const opts = (punt ? '' : '<option value="">Kies een onderdeel…</option>') + lijst.map(o => `<option ${o === punt ? 'selected' : ''}>${esc(o)}</option>`).join('') + '<option value="__anders">Anders: zelf invullen…</option>';
+    return `<div class="sm" data-n="${n}">
+      <div class="sm-kop"><b>Schademelding</b>${verwijderbaar ? '<button type="button" class="linkbtn sm-weg">Verwijderen</button>' : ''}</div>
+      <div class="seg">${Object.keys(SOORTEN).map((k, i) => `<label><input type="radio" name="soort-${n}" value="${k}" ${i === 1 ? 'checked' : ''}><span>${SOORTEN[k]}</span></label>`).join('')}</div>
+      <label class="fld">Onderdeel<select class="sm-ond">${opts}</select></label>
+      <label class="fld hidden sm-and">Welk onderdeel?<input class="sm-andin" placeholder="Bijvoorbeeld: klemmetje voorlandvast"></label>
+      <label class="fld">Wat is er mis?<textarea class="sm-besch" rows="3" placeholder="Beschrijf het zo precies mogelijk. Tip: inspreken kan met de microfoon van je toetsenbord."></textarea></label>
+      <label class="fld">Foto (optioneel)<input type="file" accept="image/*" class="sm-foto"><div class="fprev"></div></label></div>`;
+  }
+  function bindSm(el) {
+    const sel = $('.sm-ond', el); sel.addEventListener('change', () => $('.sm-and', el).classList.toggle('hidden', sel.value !== '__anders'));
+    const inp = $('.sm-foto', el);
+    inp.addEventListener('change', async () => {
+      const file = inp.files[0]; if (!file) return;
+      const prev = $('.fprev', el); prev.textContent = 'Foto verkleinen…';
+      el._foto = await verklein(file, 1000, 0.6);
+      prev.innerHTML = `<img src="${el._foto}" alt="Voorbeeld"><small>${Math.round(el._foto.length * 0.75 / 1024)} kB</small>`;
+    });
+  }
+  function scrControle(id) {
+    if (!eisGebruiker()) return;
+    const b = boot(id); if (!b) return scrBoot(id);
+    const u = user(), og = openGebreken(id), punten = checklist(b.type);
+    app.innerHTML = header('Bootcontrole', bootNaam(b), '#/boot/' + id) + `<main><form class="form" novalidate>
+      <p>Loop de boot langs. <b>Vink alleen aan wat níét in orde is.</b> Per aangevinkt punt maak je één of meer schademeldingen.</p>
+      ${og.length ? `<fieldset><legend>Al gemeld · kijk of het nog zo is</legend>${og.map(g => `<div class="algemeld c-${g.staat}"><div><b>${esc(g.m.onderdeel)}</b> · ${esc(g.m.beschrijving)}<br><small>${STAAT[g.staat]} · ${wie(g.m)} · ${esc(wk(g.m))}</small></div>
+        <div class="seg"><label><input type="radio" name="g-${esc(g.m.id)}" value="nog" checked><span>Nog steeds zo</span></label><label><input type="radio" name="g-${esc(g.m.id)}" value="opgelost"><span>Opgelost</span></label></div></div>`).join('')}</fieldset>` : ''}
+      <fieldset><legend>Checklist ${esc(b.type)}</legend>
+      ${punten.map((p, i) => `<div class="cpunt" data-p="${esc(p)}"><label class="opt"><input type="checkbox" class="cchk"><span><b>${esc(p)}</b> <small class="cnok hidden">niet in orde</small></span></label>
+        <div class="sms"></div><button type="button" class="linkbtn smplus hidden">+ Nog een schademelding bij ${esc(p)}</button></div>`).join('')}
+      <div id="extra"></div>
+      <button type="button" class="btn ghost" id="anders">+ Ander onderdeel niet in orde</button></fieldset>
+      ${vraagInzetbaar('ja')}
+      <label class="fld">Week<select name="week">${weekOpties().map(w => `<option ${w === nuWeek() ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select></label>
+      <div class="by">Controle door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · <a href="#/ik?terug=${encodeURIComponent(location.hash)}">wijzig</a></div>
+      <div class="err hidden"></div>
+      <button class="btn" type="submit" id="opslaan">Alles in orde, opslaan</button></form></main>`;
+    const f = $('form'), btn = $('#opslaan');
+    let inzetGekozen = false;
+    $$('[name=inzetbaar]', f).forEach(r => r.addEventListener('change', () => { inzetGekozen = true; }));
+    const bijwerken = () => {
+      const aantal = $$('.sm', f).length, opg = $$('.algemeld input[value=opgelost]:checked', f).length;
+      btn.textContent = aantal ? `Opslaan (${aantal} schademelding${aantal > 1 ? 'en' : ''})` : opg ? 'Opslaan' : 'Alles in orde, opslaan';
+      if (!inzetGekozen) { const ja = $('[name=inzetbaar][value=ja]', f); ja.checked = !aantal; if (aantal) $$('[name=inzetbaar]', f).forEach(r => r.checked = false); }
+    };
+    const voegToe = (doel, punt, weg) => {
+      doel.insertAdjacentHTML('beforeend', smBlok(b, punt, weg));
+      const el = doel.lastElementChild; bindSm(el);
+      const w = $('.sm-weg', el); if (w) w.addEventListener('click', () => { el.remove(); bijwerken(); });
+      bijwerken(); return el;
+    };
+    $$('.cpunt', f).forEach(c => {
+      const chk = $('.cchk', c), sms = $('.sms', c), plus = $('.smplus', c);
+      chk.addEventListener('change', () => {
+        $('.cnok', c).classList.toggle('hidden', !chk.checked); plus.classList.toggle('hidden', !chk.checked); c.classList.toggle('nok', chk.checked);
+        if (chk.checked) { if (!sms.children.length) { const el = voegToe(sms, c.dataset.p, false); $('.sm-besch', el).focus(); } }
+        else { sms.innerHTML = ''; bijwerken(); }
+      });
+      plus.addEventListener('click', () => { const el = voegToe(sms, c.dataset.p, true); $('.sm-besch', el).focus(); });
+    });
+    $('#anders').addEventListener('click', () => { const el = voegToe($('#extra'), '', true); el.classList.add('extra'); $('.sm-ond', el).focus(); });
+    $$('.algemeld input', f).forEach(r => r.addEventListener('change', bijwerken));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), err = $('.err', f);
+      const fout = (t, el) => { err.textContent = t; err.classList.remove('hidden'); (el || err).scrollIntoView({ block: 'center' }); };
+      const inzetbaar = fd.get('inzetbaar') || '', week = fd.get('week') || nuWeek();
+      const basis = { bootId: id, week, naam: u.naam, rol: u.rol, inzetbaar, refs: [], soort: '', onderdeel: '', oplossing: '', actie: '', foto: '' };
+      const schades = [];
+      for (const el of $$('.sm', f)) {
+        let ond = $('.sm-ond', el).value; if (ond === '__anders') ond = $('.sm-andin', el).value.trim();
+        const besch = $('.sm-besch', el).value.trim();
+        if (!ond) return fout('Kies bij elke schademelding het onderdeel.', el);
+        if (!besch) return fout('Beschrijf bij elke schademelding wat er mis is (' + ond + ').', el);
+        schades.push(Object.assign({}, basis, { type: 'schade', soort: $('input[type=radio]:checked', el).value, onderdeel: ond, beschrijving: besch, foto: el._foto || '' }));
+      }
+      if (!inzetbaar) return fout('Geef aan of de boot nu inzetbaar is.', $('.ask', f));
+      const opgelost = og.filter(g => fd.get('g-' + g.m.id) === 'opgelost');
+      const reps = opgelost.map(g => Object.assign({}, basis, { type: 'reparatie', refs: [g.m.id], oplossing: 'definitief', beschrijving: 'Bij de bootcontrole bleek dit in orde.' }));
+      const tel = {}; schades.forEach(m => { tel[m.onderdeel] = (tel[m.onderdeel] || 0) + 1; });
+      const nok = Object.keys(tel).map(k => tel[k] > 1 ? k + ' (' + tel[k] + '×)' : k);
+      const samenvatting = (nok.length ? 'Niet in orde: ' + nok.join(', ') : 'Alles in orde') + (opgelost.length ? '. Opgelost: ' + opgelost.map(g => g.m.onderdeel).join(', ') : '');
+      const controle = Object.assign({}, basis, { type: 'controle', soort: 'bootcontrole', beschrijving: samenvatting });
+      const lijst = reps.concat(schades, [controle]), t0 = Date.now();
+      lijst.forEach((m, i) => { m.id = 'm-' + (t0 + i).toString(36) + '-' + Math.random().toString(36).slice(2, 7); m.datum = new Date(t0 + i).toISOString(); });
+      btn.disabled = true; btn.textContent = schades.some(m => m.foto) ? 'Opslaan en foto\'s versturen…' : 'Bezig met opslaan…';
+      let r = await Api.addMeldingen(lijst), wacht = false;
+      if (!r.ok && /verbinding/i.test(r.fout || '')) { for (const m of lijst) { const x = await Api.addMelding(m); if (x.wachtrij) wacht = true; } r = { ok: true }; }
+      if (!r.ok) { btn.disabled = false; bijwerken(); return fout(r.fout || 'Opslaan lukte niet. Probeer het opnieuw.'); }
+      await herlaad();
+      toast(wacht ? 'Bewaard. Wordt verstuurd zodra je bereik hebt.' : schades.length ? 'Bootcontrole en ' + schades.length + ' schademelding' + (schades.length > 1 ? 'en' : '') + ' opgeslagen' : 'Bootcontrole opgeslagen');
+      location.hash = '#/boot/' + id;
+    });
+  }
+
   function bindOnderdeel(f) {
     $$('select[name=onderdeel]', f).forEach(s => s.addEventListener('change', () => $('.anders', f).classList.toggle('hidden', s.value !== '__anders')));
   }
@@ -726,6 +847,7 @@
     if (!seg.length) { if (q.get('loc')) kiesLoc(q.get('loc')); return scrStart(); }
     if (seg[0] === 'locatie' && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'locatie') return scrLocatie(seg[1]);
+    if (seg[0] === 'boot' && seg[2] === 'controle') return scrControle(decodeURIComponent(seg[1]));
     if (seg[0] === 'boot' && seg[2]) return scrForm(decodeURIComponent(seg[1]), seg[2], q);
     if (seg[0] === 'boot') return scrBoot(decodeURIComponent(seg[1]));
     if (seg[0] === 'ik') return scrIk(q);

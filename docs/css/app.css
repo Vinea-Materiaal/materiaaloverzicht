@@ -142,3 +142,15 @@ main > .lockeuze { margin-bottom: 14px; }
 .mb-i b { display: block; font-size: 18px; color: var(--ink); } .mb-i.laag { background: var(--r2); } .mb-i.laag b { color: var(--r); }
 .mbox input[type=password] { width: 100%; font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 4px 0 8px; box-sizing: border-box; }
 .linkbtn { display: block; margin: 12px auto 0; background: none; border: 0; color: var(--t); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+.algemeld { background: #fff; border: 1.5px solid var(--line); border-left: 4px solid var(--r); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; display: grid; gap: 8px; font-size: 14px; }
+.algemeld.c-tijdelijk { border-left-color: var(--o, #d98b1e); } .algemeld.c-onderdeel { border-left-color: var(--b, #3b6fb6); }
+.algemeld small { color: var(--mut); } .algemeld .seg span { padding: 8px 10px; font-size: 14px; }
+.cpunt { margin-bottom: 6px; } .cpunt .opt { margin-bottom: 0; } .cpunt.nok .opt { border-color: var(--r); background: var(--r2); }
+.cnok { color: var(--r); font-weight: 600; margin-left: 4px; }
+.sms { display: grid; gap: 8px; margin: 8px 0 0 14px; }
+.sm { background: #fff; border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 10px; }
+.sm.extra { margin: 8px 0; border-color: var(--r); }
+.sm-kop { display: flex; justify-content: space-between; align-items: center; } .sm-kop .linkbtn { margin: 0; color: var(--r); }
+.sm .seg span { padding: 8px 6px; font-size: 14px; }
+.smplus { margin: 6px 0 4px 14px; text-align: left; }
+#anders { margin-top: 8px; }
