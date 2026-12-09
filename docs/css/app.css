@@ -107,3 +107,7 @@ input[type=file] { padding: 10px; }
 .modal { position: fixed; inset: 0; background: rgba(16,30,40,.5); z-index: 70; display: flex; align-items: flex-end; justify-content: center; padding: 16px; }
 .mbox { background: #fff; border-radius: 16px; padding: 18px; width: 100%; max-width: 480px; display: grid; gap: 12px; }
 .mrow { display: flex; gap: 8px; } .mrow .btn { padding: 12px; }
+.legenda { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: -2px 0 12px; font-size: 13px; color: var(--mut); }
+.legenda span { display: inline-flex; align-items: center; gap: 6px; }
+.sq { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+.sq.s-ja { background: var(--g2); border: 2px solid var(--g); } .sq.s-nee { background: var(--r2); border: 2px solid var(--r); } .sq.s-onbekend { background: #eceff0; border: 2px solid #9aa8ae; }

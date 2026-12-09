@@ -57,6 +57,19 @@
   function dag(date) { const d = new Date(date); return DAGEN[d.getDay()] + ' ' + d.getDate() + ' ' + MAANDEN[d.getMonth()]; }
   function tijd(date) { const d = new Date(date); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
   const nuWeek = () => weekLabel(new Date());
+  const wk = (m) => m.week || weekLabel(m.datum);   // week waar de melding over gaat
+  function weekKey(label) {   // om weken op volgorde te zetten
+    const r = (D.weken || []).find(x => x.label === label); if (r) return r.van;
+    const mm = /^Week (\d+) '(\d\d)$/.exec(label || ''); if (!mm) return '';
+    const y = 2000 + +mm[2], w = +mm[1], j4 = new Date(Date.UTC(y, 0, 4)), dow = j4.getUTCDay() || 7;
+    const ma = new Date(j4); ma.setUTCDate(j4.getUTCDate() - dow + 1 + (w - 1) * 7); return ma.toISOString().slice(0, 10);
+  }
+  function weekOpties() {
+    const nu = nuWeek(), uit = [nu], vandaag = ymd(new Date());
+    (D.weken || []).filter(w => w.van <= vandaag).sort((a, b) => a.van < b.van ? 1 : -1).forEach(w => { if (!uit.includes(w.label)) uit.push(w.label); });
+    for (let i = 1; i <= 12; i++) { const d = new Date(); d.setDate(d.getDate() - 7 * i); const l = weekLabel(d); if (!uit.includes(l)) uit.push(l); }
+    return uit.sort((a, b) => weekKey(a) < weekKey(b) ? 1 : -1);
+  }
 
   // ---------- domeinlogica ----------
   const boot = (id) => D.boten.find(b => b.id === id);
@@ -70,7 +83,7 @@
     ms.forEach(m => {
       if (m.type === 'schade') map[m.id] = { m, staat: 'open', laatste: null, klus: {} };
       if (m.type === 'reparatie') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.staat = m.oplossing === 'definitief' ? 'gerepareerd' : m.oplossing; g.laatste = m; });
-      if (m.type === 'klus') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.klus[m.actie] = m; });
+      if (m.type === 'klus') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.klus[m.actie] = m; if (m.actie === 'teruggegeven') delete g.klus.opgepakt; if (m.actie === 'opgepakt') delete g.klus.teruggegeven; });
     });
     return Object.values(map);
   }
@@ -82,7 +95,7 @@
     const m = ms[ms.length - 1];
     return { s: m.inzetbaar === 'ja' ? 'ja' : 'nee', m };
   }
-  const gecontroleerd = (id) => meldingenVan(id).some(m => m.type !== 'klus' && weekLabel(m.datum) === nuWeek());
+  const gecontroleerd = (id) => meldingenVan(id).some(m => m.type !== 'klus' && wk(m) === nuWeek());
 
   // ---------- weergave-hulpjes ----------
   function badge(st) {
@@ -112,15 +125,16 @@
     const m = g.m, b = boot(m.bootId);
     const cls = { open: 'c-open', tijdelijk: 'c-tmp', onderdeel: 'c-part' }[g.staat] || '';
     const extra = [];
-    if (g.laatste && g.staat !== 'open') extra.push(`${STAAT[g.staat]}: ${esc(g.laatste.beschrijving || '')} <span class="meta">${wie(g.laatste)} · ${weekLabel(g.laatste.datum)}</span>`);
+    if (g.laatste && g.staat !== 'open') extra.push(`${STAAT[g.staat]}: ${esc(g.laatste.beschrijving || '')} <span class="meta">${wie(g.laatste)} · ${esc(wk(g.laatste))}</span>`);
     if (g.klus.opgepakt) extra.push(`🔧 Opgepakt door ${wie(g.klus.opgepakt)} <span class="meta">${dag(g.klus.opgepakt.datum)}</span>`);
+    if (g.klus.teruggegeven) extra.push(`↩ Teruggegeven door ${wie(g.klus.teruggegeven)}${g.klus.teruggegeven.beschrijving ? ': ' + esc(g.klus.teruggegeven.beschrijving) : ''} <span class="meta">${dag(g.klus.teruggegeven.datum)}</span>`);
     if (g.klus.besteld) extra.push(`📦 Onderdeel besteld${g.klus.besteld.beschrijving ? ': ' + esc(g.klus.besteld.beschrijving) : ''} <span class="meta">${wie(g.klus.besteld)} · ${dag(g.klus.besteld.datum)}</span>`);
     return `<div class="card ${cls}">
       ${opts.toonBoot ? `<a class="cb" href="#/boot/${esc(b.id)}">${esc(bootNaam(b))} <small>${esc(locNaam(b.locatie))}</small></a>` : ''}
       <div class="ch"><b>${esc(SOORTEN[m.soort] || 'Gebrek')} · ${esc(m.onderdeel || 'Onbekend onderdeel')}</b><span class="pill p-${g.staat}">${STAAT[g.staat]}</span></div>
       <div>${esc(m.beschrijving)}</div>
       ${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto bij melding" data-zoom>` : ''}
-      <div class="meta">Gemeld door ${wie(m)} · ${dag(m.datum)} · ${weekLabel(m.datum)}</div>
+      <div class="meta">Gemeld door ${wie(m)} · ${esc(wk(m))}${wk(m) !== weekLabel(m.datum) ? ' · ingevoerd ' + dag(m.datum) : ' · ' + dag(m.datum)}</div>
       ${extra.map(x => `<div class="sub">${x}</div>`).join('')}
       ${opts.knoppen || ''}
     </div>`;
@@ -145,7 +159,7 @@
       <p>Scan de QR-code op een boot om hem te bekijken of iets te melden. Hieronder kun je ook zelf een boot kiezen.</p>
       <div class="meta">Het is nu: <b>${esc(nuWeek())}</b></div></section>
       ${kader() ? '<h2>Locaties</h2>' + locs : ''}
-      <h2>Kies een boot</h2><p class="meta">Groen = inzetbaar · Rood = niet inzetbaar · Grijs = nog niet bekend. Tik op een nummer om de boot te openen.</p>${kiezen}
+      <h2>Kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}
       ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
     </main>` + nav('start');
   }
@@ -167,11 +181,11 @@
     const nietInz = bs.filter(b => status(b.id).s === 'nee');
     const onderdeel = alle.filter(g => g.staat === 'onderdeel');
     const tijdelijk = alle.filter(g => g.staat === 'tijdelijk');
-    const wk = nuWeek();
-    const dezeWeek = D.meldingen.filter(m => { const b = boot(m.bootId); return b && b.locatie === lid && weekLabel(m.datum) === wk; });
+    const nwk = nuWeek();
+    const dezeWeek = D.meldingen.filter(m => { const b = boot(m.bootId); return b && b.locatie === lid && wk(m) === nwk; });
     const cnt = (t) => dezeWeek.filter(m => m.type === t).length;
-    const regel = (g) => { const b = boot(g.m.bootId); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${esc(g.m.onderdeel)}<span class="meta"> · sinds ${esc(weekLabel(g.m.datum))}${g.klus.besteld ? ' · besteld' : ''}</span></a>`; };
-    app.innerHTML = header('Overzicht ' + locNaam(lid), wk) + demoBanner() + `<main>
+    const regel = (g) => { const b = boot(g.m.bootId); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${esc(g.m.onderdeel)}<span class="meta"> · sinds ${esc(wk(g.m))}${g.klus.besteld ? ' · besteld' : ''}</span></a>`; };
+    app.innerHTML = header('Overzicht ' + locNaam(lid), nwk) + demoBanner() + `<main>
       <div class="stats"><div><b>${tot.ja}</b><span>inzetbaar</span></div><div><b class="r">${tot.nee}</b><span>niet inzetbaar</span></div><div><b>${tot.n - tot.nc}/${tot.n}</b><span>deze week gecontroleerd</span></div></div>
       <h2>Per boottype</h2>
       <div class="ttable"><div class="thead"><span class="tn">Type</span><span class="tc">Totaal</span><span class="tc">Inzetbaar</span><span class="tc">Niet</span><span class="tc">Nog niet gecontroleerd</span></div>${rows}</div>
@@ -193,20 +207,21 @@
     const st = status(id), og = openGebreken(id);
     const ms = meldingenVan(id).slice().reverse();
     const perWeek = [];
-    ms.forEach(m => { const w = weekLabel(m.datum); let g = perWeek.find(x => x.w === w); if (!g) perWeek.push(g = { w, ms: [] }); g.ms.push(m); });
+    ms.forEach(m => { const w = wk(m); let g = perWeek.find(x => x.w === w); if (!g) perWeek.push(g = { w, ms: [] }); g.ms.push(m); });
+    perWeek.sort((a, b) => weekKey(a.w) < weekKey(b.w) ? 1 : -1);
     const ref = {}; D.meldingen.forEach(m => ref[m.id] = m);
     const ev = (m) => {
       let t, cls;
       if (m.type === 'schade') { t = (SOORTEN[m.soort] || 'Schade') + ' · ' + m.onderdeel; cls = 'dmg'; }
       else if (m.type === 'reparatie') { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (OPLOSSING[m.oplossing] || 'Reparatie') + ' · ' + (r.join(', ') || m.onderdeel || 'los'); cls = m.oplossing === 'definitief' ? 'fix' : 'tmp'; }
       else if (m.type === 'controle') { t = 'Controle: alles in orde'; cls = 'ok'; }
-      else { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (m.actie === 'besteld' ? 'Onderdeel besteld' : 'Klus opgepakt') + ' · ' + r.join(', '); cls = 'klus'; }
+      else { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = ({ besteld: 'Onderdeel besteld', opgepakt: 'Klus opgepakt', teruggegeven: 'Klus teruggegeven' }[m.actie] || 'Klus') + ' · ' + r.join(', '); cls = 'klus'; }
       return `<div class="ev ${cls}${m._wacht ? ' wacht' : ''}"><b>${esc(t)}</b>${m.beschrijving ? `<div>${esc(m.beschrijving)}</div>` : ''}${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto" data-zoom>` : ''}
-        <div class="meta">${wie(m)} · ${dag(m.datum)} ${tijd(m.datum)}${m.inzetbaar ? ' · inzetbaar: ' + m.inzetbaar : ''}${m._wacht ? ' · wordt nog verstuurd' : ''}</div></div>`;
+        <div class="meta">${wie(m)} · ${wk(m) !== weekLabel(m.datum) ? 'ingevoerd ' : ''}${dag(m.datum)} ${tijd(m.datum)}${m.inzetbaar ? ' · inzetbaar: ' + m.inzetbaar : ''}${m._wacht ? ' · wordt nog verstuurd' : ''}</div></div>`;
     };
     app.innerHTML = header(bootNaam(b), locNaam(b.locatie) + ' · ' + b.sectie, kader() ? '#/locatie/' + b.locatie : '#/') + demoBanner() + `<main>
       <section class="status s-${st.s}">${badge(st)}
-        <div class="meta">${st.m ? 'Oordeel van ' + wie(st.m) + ' · ' + dag(st.m.datum) + ' · ' + weekLabel(st.m.datum) : 'Er is nog geen melding voor deze boot.'}</div>
+        <div class="meta">${st.m ? 'Oordeel van ' + wie(st.m) + ' · ' + dag(st.m.datum) + ' · ' + wk(st.m) : 'Er is nog geen melding voor deze boot.'}</div>
         <div class="meta">${gecontroleerd(id) ? '✓ Deze week bekeken' : '○ Deze week nog niet bekeken'}</div></section>
       <div class="actions">
         <a class="btn" href="#/boot/${esc(id)}/schade">+ Schademelding</a>
@@ -251,7 +266,7 @@
         ${fotoVeld()}${vraagInzetbaar('')}`;
     } else if (soort === 'reparatie') {
       const pre = (q.get('ref') || '').split(',');
-      body = `<fieldset><legend>Welke melding los je op?</legend>${og.length ? og.map(g => `<label class="opt"><input type="checkbox" name="refs" value="${esc(g.m.id)}" ${pre.includes(g.m.id) ? 'checked' : ''}><span><b>${esc(g.m.onderdeel)}</b> · ${esc(g.m.beschrijving)}<br><small>${STAAT[g.staat]} · ${wie(g.m)} · ${esc(weekLabel(g.m.datum))}</small></span></label>`).join('') : '<p class="leeg">Er staan geen meldingen open.</p>'}
+      body = `<fieldset><legend>Welke melding los je op?</legend>${og.length ? og.map(g => `<label class="opt"><input type="checkbox" name="refs" value="${esc(g.m.id)}" ${pre.includes(g.m.id) ? 'checked' : ''}><span><b>${esc(g.m.onderdeel)}</b> · ${esc(g.m.beschrijving)}<br><small>${STAAT[g.staat]} · ${wie(g.m)} · ${esc(wk(g.m))}</small></span></label>`).join('') : '<p class="leeg">Er staan geen meldingen open.</p>'}
         <label class="opt"><input type="checkbox" name="los" value="1" ${og.length ? '' : 'checked'}><span>Iets anders gerepareerd dat niet gemeld was</span></label></fieldset>
         <div class="losdeel ${og.length ? 'hidden' : ''}">${onderdeelVeld(b)}</div>
         <fieldset><legend>Hoe is het opgelost?</legend><div class="seg col">${Object.keys(OPLOSSING).map((k, i) => `<label><input type="radio" name="oplossing" value="${k}" ${i === 0 ? 'checked' : ''}><span>${OPLOSSING[k]}</span></label>`).join('')}</div></fieldset>
@@ -265,7 +280,8 @@
     }
     const titel = { schade: 'Schademelding', reparatie: 'Reparatiemelding', controle: 'Controle' }[soort];
     app.innerHTML = header(titel, bootNaam(b), '#/boot/' + id) + `<main><form class="form" novalidate>${body}
-      <div class="by">Melding door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · ${esc(nuWeek())} · <a href="#/ik?terug=${encodeURIComponent(location.hash)}">wijzig</a></div>
+      <label class="fld">Week<select name="week">${weekOpties().map(w => `<option ${w === nuWeek() ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select><small class="meta" style="font-weight:400">Te laat? Kies de week waarin het gebeurde.</small></label>
+      <div class="by">Melding door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · <a href="#/ik?terug=${encodeURIComponent(location.hash)}">wijzig</a></div>
       <div class="err hidden"></div>
       <button class="btn" type="submit">Opslaan</button></form></main>`;
     const f = $('form');
@@ -277,7 +293,7 @@
       e.preventDefault();
       const fd = new FormData(f), err = $('.err', f);
       const fout = (t) => { err.textContent = t; err.classList.remove('hidden'); err.scrollIntoView({ block: 'center' }); };
-      const m = { bootId: id, week: nuWeek(), type: soort, naam: u.naam, rol: u.rol, beschrijving: (fd.get('beschrijving') || '').trim(), inzetbaar: fd.get('inzetbaar') || '', refs: [], soort: '', onderdeel: '', oplossing: '', actie: '', foto: f._foto || '' };
+      const m = { bootId: id, week: fd.get('week') || nuWeek(), type: soort, naam: u.naam, rol: u.rol, beschrijving: (fd.get('beschrijving') || '').trim(), inzetbaar: fd.get('inzetbaar') || '', refs: [], soort: '', onderdeel: '', oplossing: '', actie: '', foto: f._foto || '' };
       if (!m.inzetbaar) return fout('Geef aan of de boot nu inzetbaar is.');
       if (soort === 'schade') {
         m.soort = fd.get('soort'); m.onderdeel = leesOnderdeel(fd);
@@ -330,14 +346,14 @@
     app.innerHTML = header('Wie ben je?', '', user() ? terug : '') + `<main><form class="form">
       <p>Vul één keer je naam en rol in. Je telefoon onthoudt dit, en het komt bij elke melding te staan zodat anderen weten wie ze kunnen bellen.</p>
       <label class="fld">Naam<input name="naam" value="${esc(u.naam)}" required autocomplete="given-name" placeholder="Voornaam en eventueel achternaam"></label>
-      <fieldset><legend>Rol</legend><div class="seg wrap">${ROLLEN.map(r => `<label><input type="radio" name="rol" value="${r}" ${u.rol === r ? 'checked' : ''} required><span>${r}</span></label>`).join('')}</div></fieldset>
+      <fieldset><legend>Rol <small class="meta" style="font-weight:400">(meerdere mogelijk)</small></legend><div class="seg wrap">${ROLLEN.map(r => `<label><input type="checkbox" name="rol" value="${r}" ${(u.rol || '').split(', ').includes(r) ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></fieldset>
       <div class="meta">Week: <b>${esc(nuWeek())}</b> (gaat automatisch)</div>
       <div class="err hidden"></div>
       <button class="btn" type="submit">Verder</button></form></main>`;
     $('form').addEventListener('submit', (e) => {
       e.preventDefault();
-      const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim(), rol = fd.get('rol');
-      if (!naam || !rol) { const er = $('.err'); er.textContent = 'Vul je naam in en kies je rol.'; er.classList.remove('hidden'); return; }
+      const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim(), rol = fd.getAll('rol').join(', ');
+      if (!naam || !rol) { const er = $('.err'); er.textContent = 'Vul je naam in en kies minstens één rol.'; er.classList.remove('hidden'); return; }
       setUser({ naam, rol }); location.hash = terug;
     });
   }
@@ -346,7 +362,8 @@
     const loc = q.get('loc') || '', filt = q.get('f') || 'alle';
     let lijst = D.boten.filter(b => actief(b) && (!loc || b.locatie === loc)).flatMap(b => openGebreken(b.id));
     const nietInz = (g) => status(g.m.bootId).s === 'nee';
-    const F = { alle: () => true, nee: nietInz, onderdeel: g => g.staat === 'onderdeel', tijdelijk: g => g.staat === 'tijdelijk', vrij: g => !g.klus.opgepakt };
+    const mijnNaam = (m) => !!user() && m.naam.trim().toLowerCase() === user().naam.trim().toLowerCase();
+    const F = { alle: () => true, nee: nietInz, onderdeel: g => g.staat === 'onderdeel', tijdelijk: g => g.staat === 'tijdelijk', vrij: g => !g.klus.opgepakt, mijn: g => !!(g.klus.opgepakt && mijnNaam(g.klus.opgepakt)), per: () => true };
     lijst = lijst.filter(F[filt] || F.alle);
     lijst.sort((a, b) => (nietInz(b) - nietInz(a)) || (a.m.datum < b.m.datum ? -1 : 1));
     const fl = (k, t) => `<a class="fchip ${filt === k ? 'on' : ''}" href="#/klussen?f=${k}${loc ? '&loc=' + loc : ''}">${t}</a>`;
@@ -354,24 +371,35 @@
     app.innerHTML = header('Klussenlijst', 'Voor de kluscommissie') + demoBanner() + `<main>
       <p>Alle openstaande gebreken, met de boten die niet inzetbaar zijn bovenaan. Pak een klus op, meld dat een onderdeel besteld is of meld de reparatie.</p>
       <div class="filters">${fl('alle', 'Alles')}${fl('nee', 'Boot niet inzetbaar')}${fl('onderdeel', 'Onderdeel nodig')}${fl('tijdelijk', 'Tijdelijk opgelost')}${fl('vrij', 'Nog niet opgepakt')}</div>
+      <div class="filters">${fl('mijn', '👤 Mijn klussen')}${fl('per', '👥 Per klusser')}</div>
       ${D.locaties.length > 1 ? `<div class="filters">${['', ...D.locaties.map(l => l.id)].map(l => `<a class="fchip ${loc === l ? 'on' : ''}" href="#/klussen?f=${filt}${l ? '&loc=' + l : ''}">${l ? esc(locNaam(l)) : 'Alle locaties'}</a>`).join('')}</div>` : ''}
-      <div class="meta">${lijst.length} klussen</div>
-      ${lijst.map(g => gebrekKaart(g, {
+      <div class="meta">${lijst.length} klussen${filt === 'mijn' ? ' op naam van ' + esc(u ? u.naam : '?') : ''}</div>
+      ${filt === 'per' ? perKlusser(lijst) : lijst.map(kaart).join('') || '<p class="leeg">Geen klussen met dit filter.</p>'}
+    </main>` + nav('klus');
+    function perKlusser(L) {
+      const groep = {};
+      L.forEach(g => { const k = g.klus.opgepakt ? g.klus.opgepakt.naam : ''; (groep[k] = groep[k] || []).push(g); });
+      const namen = Object.keys(groep).filter(Boolean).sort();
+      if (groep['']) namen.push('');
+      return namen.map(n => `<h2>${n ? esc(n) : 'Nog niet opgepakt'} <small>${groep[n].length}</small></h2>${groep[n].map(kaart).join('')}`).join('') || '<p class="leeg">Geen klussen.</p>';
+    }
+    function kaart(g) { return gebrekKaart(g, {
         toonBoot: true, knoppen: `<div class="kb">${nietInz(g) ? '<span class="pill p-nee">Boot niet inzetbaar</span>' : ''}
           ${g.klus.opgepakt ? '' : `<button class="sbtn" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">🔧 Ik pak dit op</button>`}
           ${g.klus.besteld ? '' : `<button class="sbtn" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">📦 Onderdeel besteld</button>`}
+          ${g.klus.opgepakt && mijnNaam(g.klus.opgepakt) ? `<button class="sbtn" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">↩ Klus teruggeven</button>` : ''}
           <a class="sbtn" href="#/boot/${esc(g.m.bootId)}/reparatie?ref=${esc(g.m.id)}">✓ Gerepareerd</a></div>`
-      })).join('') || '<p class="leeg">Geen klussen met dit filter.</p>'}
-    </main>` + nav('klus');
+      }); }
     $$('[data-actie]').forEach(bt => bt.addEventListener('click', async () => {
       if (!eisGebruiker()) return;
       const actie = bt.dataset.actie;
-      const notitie = await vraag(actie === 'besteld' ? 'Onderdeel besteld' : 'Klus oppakken', actie === 'besteld' ? 'Wat is er besteld, en wanneer wordt het geleverd? (optioneel)' : 'Opmerking (optioneel), bijvoorbeeld wanneer je het doet');
+      const T = { besteld: ['Onderdeel besteld', 'Wat is er besteld, en wanneer wordt het geleverd? (optioneel)'], opgepakt: ['Klus oppakken', 'Opmerking (optioneel), bijvoorbeeld wanneer je het doet'], teruggegeven: ['Klus teruggeven', 'Waarom geef je hem terug, en wat is er al gedaan? (optioneel)'] }[actie];
+      const notitie = await vraag(T[0], T[1]);
       if (notitie === null) return;
       bt.disabled = true;
       const uu = user();
       await Api.addMelding({ bootId: bt.dataset.boot, week: nuWeek(), type: 'klus', actie, refs: [bt.dataset.ref], naam: uu.naam, rol: uu.rol, beschrijving: notitie.trim(), inzetbaar: '', soort: '', onderdeel: '', oplossing: '', foto: '' });
-      await herlaad(); toast(actie === 'besteld' ? 'Gemarkeerd als besteld' : 'Klus staat op jouw naam'); route();
+      await herlaad(); toast({ besteld: 'Gemarkeerd als besteld', opgepakt: 'Klus staat op jouw naam', teruggegeven: 'Klus teruggegeven' }[actie]); route();
     }));
   }
 
