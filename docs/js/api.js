@@ -5,6 +5,7 @@ window.Api = (function () {
   const cfg = window.APP_CONFIG || {};
   const LIVE = !!cfg.API_URL;
   const KEY = 'vm_demo_meldingen_v1';
+  const KEY_MAT = 'vm_demo_materiaal_v1';
   const CACHE = 'vm_live_cache_v1';
   const QUEUE = 'vm_queue_v1';
 
@@ -16,7 +17,9 @@ window.Api = (function () {
       const base = window.DEMO_DATA;
       let m = load(KEY);
       if (!m) { m = base.meldingen; store(KEY, m); }
-      return { locaties: base.locaties, boten: base.boten, onderdelen: base.onderdelen, weken: base.weken, meldingen: m.concat(pending()) };
+      const mat = base.materiaal || { artikelen: [], minimum: [], log: [] };
+      return { locaties: base.locaties, boten: base.boten, onderdelen: base.onderdelen, weken: base.weken, meldingen: m.concat(pending()),
+        materiaal: { artikelen: mat.artikelen, minimum: mat.minimum, log: mat.log.concat(load(KEY_MAT) || []) } };
     }
     try {
       const r = await fetch(cfg.API_URL + '?actie=alles', { cache: 'no-store' });
@@ -84,6 +87,13 @@ window.Api = (function () {
     catch (e) { return { ok: false, fout: 'Geen verbinding. Probeer het opnieuw als je bereik hebt.' }; }
   }
 
+  async function addMateriaal(regels, code) {
+    regels.forEach(r => { r.id = r.id || ('a-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7)); r.datum = r.datum || new Date().toISOString(); });
+    if (!LIVE) { store(KEY_MAT, (load(KEY_MAT) || []).concat(regels)); return { ok: true }; }
+    try { return await post({ actie: 'materiaal', regels, code: code || '' }); }
+    catch (e) { return { ok: false, fout: 'Geen verbinding. Probeer het opnieuw als je bereik hebt.' }; }
+  }
+
   // Toegangscode laten controleren door het script. null = script kent dit nog niet (oude versie).
   async function check(code) {
     if (!LIVE) return null;
@@ -92,7 +102,7 @@ window.Api = (function () {
     return typeof d.niveau === 'number' ? d.niveau : null;
   }
 
-  function resetDemo() { localStorage.removeItem(KEY); }
+  function resetDemo() { localStorage.removeItem(KEY); localStorage.removeItem(KEY_MAT); }
 
-  return { LIVE, getAll, addMelding, addMeldingen, check, resetDemo, flushQueue };
+  return { LIVE, getAll, addMelding, addMeldingen, addMateriaal, check, resetDemo, flushQueue };
 })();

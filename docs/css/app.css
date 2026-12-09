@@ -122,3 +122,15 @@ main > .lockeuze { margin-bottom: 14px; }
 .vchip input { position: absolute; opacity: 0; width: 0; }
 .vchip span { display: inline-block; min-width: 46px; text-align: center; padding: 8px 10px; border-radius: 9px; border: 1.5px solid #b8c8ca; background: #fff; font-weight: 700; font-size: 14px; cursor: pointer; }
 .vchip input:checked + span { background: var(--t); border-color: var(--t); color: #fff; }
+.matcat { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.matcat .tl { margin-bottom: 4px; }
+.matrij { display: grid; grid-template-columns: 1fr auto 64px; align-items: center; padding: 5px 0; border-top: 1px solid #eef3f3; font-size: 15px; }
+.matrij b { font-size: 17px; text-align: right; } .matrij small { color: var(--mut); text-align: right; font-size: 11px; }
+.matrij.laag b { color: var(--r); } .matrij.laag { background: linear-gradient(90deg, transparent, var(--r2)); }
+.matin { display: grid; grid-template-columns: 1fr 90px; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid #eef3f3; font-weight: 600; }
+.matin input { padding: 9px 10px; text-align: right; }
+.drie { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; } .drie .sbtn { text-align: center; padding: 10px 4px; }
+.scrollx { overflow-x: auto; } .mattab { border-collapse: collapse; width: 100%; font-size: 13px; background: #fff; }
+.mattab th, .mattab td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.mattab th:first-child, .mattab td:first-child { text-align: left; } .mattab td.laag { color: var(--r); font-weight: 700; }
+.ev.mat-telling { border-color: var(--t); } .ev.mat-uit { border-color: var(--r); } .ev.mat-terug, .ev.mat-erbij { border-color: var(--g); } .ev.mat-verplaatst { border-color: #8a5cc2; }

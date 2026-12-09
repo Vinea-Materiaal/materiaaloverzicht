@@ -29,3 +29,8 @@ Nieuw: de toegangscodes staan in de sheet en worden door het script gecontroleer
 3. Kies bovenin de functie **instellingenAanmaken** en klik op Uitvoeren. Er komt een tabblad **Instellingen** met de kadercode en beheercode. Pas de codes daar aan naar nieuwe, eigen codes.
 4. Implementeren › Implementaties beheren › potloodje › Versie: **Nieuwe versie** › Implementeren. De URL blijft hetzelfde.
 5. Iedereen met een code moet die daarna één keer opnieuw invullen op de site.
+
+## Update naar versie 3 (december 2026): algemeen materiaal
+1. Extensies › Apps Script › plak de nieuwe `Code.gs` over de oude en sla op.
+2. Kies de functie **materiaalAanmaken** › Uitvoeren. Er komen drie tabbladen bij: **Algemeen materiaal** (de artikelen), **Materiaallog** (alle tellingen en wijzigingen) en **Minimum** (optioneel: per locatie en artikel een minimumaantal; daaronder wordt het rood).
+3. Implementeren › Implementaties beheren › potloodje › Nieuwe versie › Implementeren.

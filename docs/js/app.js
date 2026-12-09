@@ -138,7 +138,7 @@
   function nav(active) {
     const l = gekozenLoc() || (D.locaties[0] ? D.locaties[0].id : '');
     const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
-    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
+    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${it('#/materiaal?loc=' + l, '<b>🦺</b>Materiaal', 'mat')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
   }
   function gebrekKaart(g, opts) {
     opts = opts || {};
@@ -182,6 +182,7 @@
       ${D.locaties.length > 1 ? `<h2>Locatie</h2>${locKeuze(loc, l => '#/?loc=' + l)}` : ''}
       ${!loc ? '<p class="leeg">Kies hierboven je locatie. Je telefoon onthoudt de keuze.</p>' : `
       ${kader() ? `<a class="loc" href="#/locatie/${loc}" style="margin-top:12px"><div><b>Overzicht ${esc(locNaam(loc))}</b><div class="meta">Aantallen per type, bestellijst en wat er nog bekeken moet worden</div></div><div class="nums">${(() => { const bs = D.boten.filter(b => b.locatie === loc && actief(b)); return `<span class="n ok">${bs.filter(b => status(b.id).s === 'ja').length}</span><span class="n nee">${bs.filter(b => status(b.id).s === 'nee').length}</span>`; })()}</div></a>` : ''}
+      <a class="loc" href="#/materiaal?loc=${loc}" style="margin-top:8px"><div><b>🦺 Algemeen materiaal ${esc(locNaam(loc))}</b><div class="meta">Zwemvesten, wetsuits, trapezevesten, helmen, ankers en boeien</div></div><div class="nums">›</div></a>
       <h2>Kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}`}
       ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
     </main>` + nav('start');
@@ -442,6 +443,105 @@
     }));
   }
 
+  // ---------- algemeen materiaal ----------
+  const MAT_SOORT = { telling: 'Geteld', uit: 'Uit gebruik', terug: 'Terug in gebruik', erbij: 'Aangeschaft', verplaatst: 'Verplaatst' };
+  const art = (id) => D.materiaal.artikelen.find(a => a.id === id) || { id, categorie: '', maat: id };
+  const artNaam = (id) => { const a = art(id); return a.categorie ? a.categorie + ' · ' + a.maat : id; };
+  function voorraad() {
+    const v = {}, tel = {};
+    const zet = (l, a, n) => { (v[l] = v[l] || {})[a] = n; };
+    const get = (l, a) => (v[l] && v[l][a]) || 0;
+    D.materiaal.log.slice().sort((x, y) => x.datum < y.datum ? -1 : 1).forEach(r => {
+      if (r.soort === 'telling') { zet(r.locatie, r.artikel, r.aantal); if (!tel[r.locatie] || tel[r.locatie].datum < r.datum) tel[r.locatie] = r; }
+      else if (r.soort === 'uit') zet(r.locatie, r.artikel, Math.max(0, get(r.locatie, r.artikel) - r.aantal));
+      else if (r.soort === 'terug' || r.soort === 'erbij') zet(r.locatie, r.artikel, get(r.locatie, r.artikel) + r.aantal);
+      else if (r.soort === 'verplaatst') { zet(r.locatie, r.artikel, Math.max(0, get(r.locatie, r.artikel) - r.aantal)); zet(r.naar, r.artikel, get(r.naar, r.artikel) + r.aantal); }
+    });
+    return { get, tel };
+  }
+  const minimum = (l, a) => { const m = D.materiaal.minimum.find(x => x.locatie === l && x.artikel === a); return m ? m.minimum : 0; };
+  const perCat = () => { const c = {}; D.materiaal.artikelen.forEach(a => (c[a.categorie] = c[a.categorie] || []).push(a)); return c; };
+
+  function scrMateriaal(q) {
+    const loc = q.get('loc') && D.locaties.some(l => l.id === q.get('loc')) ? q.get('loc') : (gekozenLoc() || D.locaties[0].id);
+    kiesLoc(loc);
+    if (D.materiaal.ontbreekt) { app.innerHTML = header('Algemeen materiaal', locNaam(loc), '#/') + '<main><p class="leeg">Algemeen materiaal is nog niet beschikbaar. Het script in de sheet moet eerst worden bijgewerkt.</p></main>' + nav('mat'); return; }
+    const V = voorraad(), t = V.tel[loc], cats = perCat();
+    const log = D.materiaal.log.filter(r => r.locatie === loc || r.naar === loc).sort((x, y) => x.datum < y.datum ? 1 : -1).slice(0, 25);
+    const tabel = Object.keys(cats).map(c => `<div class="matcat"><div class="tl">${esc(c)}</div>${cats[c].map(a => {
+      const n = V.get(loc, a.id), min = minimum(loc, a.id), laag = min && n < min;
+      return `<div class="matrij${laag ? ' laag' : ''}"><span>${esc(a.maat)}</span><b>${t || n ? n : '–'}</b>${min ? `<small>min. ${min}</small>` : '<small></small>'}</div>`;
+    }).join('')}</div>`).join('');
+    const alle = kader() ? `<h2>Alle locaties</h2><div class="scrollx"><table class="mattab"><tr><th></th>${D.locaties.map(l => `<th>${esc(l.naam)}</th>`).join('')}<th>Totaal</th></tr>
+      ${D.materiaal.artikelen.map(a => { let tot = 0; const cells = D.locaties.map(l => { const n = V.get(l.id, a.id); tot += n; const laag = minimum(l.id, a.id) && n < minimum(l.id, a.id); return `<td class="${laag ? 'laag' : ''}">${n || '–'}</td>`; }).join(''); return `<tr><td>${esc(artNaam(a.id))}</td>${cells}<td><b>${tot}</b></td></tr>`; }).join('')}</table></div>` : '';
+    const regel = (r) => `<div class="ev mat-${r.soort}"><b>${MAT_SOORT[r.soort] || r.soort}${r.soort === 'telling' ? '' : ' · ' + r.aantal + '×'} ${esc(artNaam(r.artikel))}${r.soort === 'telling' ? ': ' + r.aantal : ''}${r.soort === 'verplaatst' ? ' · ' + esc(locNaam(r.locatie)) + ' → ' + esc(locNaam(r.naar)) : ''}</b>${r.opmerking ? `<div>${esc(r.opmerking)}</div>` : ''}<div class="meta">${wie(r)} · ${dag(r.datum)} · ${esc(r.week || weekLabel(r.datum))}</div></div>`;
+    // tellingen samenvatten: één regel per telmoment
+    const samen = []; log.forEach(r => { const p = samen[samen.length - 1]; if (r.soort === 'telling' && p && p.soort === 'telling' && p.datum === r.datum && p.naam === r.naam) p.n++; else samen.push(Object.assign({ n: 1 }, r)); });
+    app.innerHTML = header('Algemeen materiaal', locNaam(loc), '#/') + demoBanner() + `<main>
+      ${locKeuze(loc, l => '#/materiaal?loc=' + l)}
+      <p class="meta" style="margin-top:10px">${t ? 'Laatst geteld: ' + dag(t.datum) + ' door ' + wie(t) : 'Hier is nog niet geteld. Begin het seizoen met een telling.'}</p>
+      <div class="actions">
+        <a class="btn" href="#/materiaal/uit?loc=${loc}">− Uit gebruik melden (kapot of kwijt)</a>
+        <a class="btn ghost" href="#/materiaal/terug?loc=${loc}">+ Terug in gebruik (gemaakt of gevonden)</a>
+        ${kader() ? `<div class="drie"><a class="sbtn" href="#/materiaal/tellen?loc=${loc}">🔢 Tellen</a><a class="sbtn" href="#/materiaal/verplaatsen?loc=${loc}">⇄ Verplaatsen</a><a class="sbtn" href="#/materiaal/erbij?loc=${loc}">＋ Aangeschaft</a></div>` : ''}
+      </div>
+      <h2>Aantallen ${esc(locNaam(loc))}</h2>${tabel}
+      ${alle}
+      <h2>Logboek</h2>${samen.map(r => r.soort === 'telling' && r.n > 1 ? `<div class="ev mat-telling"><b>Telling: ${r.n} artikelen geteld</b>${r.opmerking ? `<div>${esc(r.opmerking)}</div>` : ''}<div class="meta">${wie(r)} · ${dag(r.datum)} · ${esc(r.week || weekLabel(r.datum))}</div></div>` : regel(r)).join('') || '<p class="leeg">Nog niets vastgelegd.</p>'}
+    </main>` + nav('mat');
+  }
+
+  function scrMatForm(soort, q) {
+    if (!eisGebruiker()) return;
+    const loc = q.get('loc') || gekozenLoc() || D.locaties[0].id, V = voorraad(), cats = perCat(), u = user();
+    const titel = { uit: 'Uit gebruik melden', terug: 'Terug in gebruik', erbij: 'Aangeschaft', tellen: 'Tellen', verplaatsen: 'Materiaal verplaatsen' }[soort];
+    if (!titel) return scrMateriaal(q);
+    const kies = `<label class="fld">Artikel<select name="artikel" required><option value="">Kies…</option>${Object.keys(cats).map(c => `<optgroup label="${esc(c)}">${cats[c].map(a => `<option value="${esc(a.id)}">${esc(c)} · ${esc(a.maat)} (nu ${V.get(loc, a.id)})</option>`).join('')}</optgroup>`).join('')}</select></label>
+      <label class="fld">Aantal<input name="aantal" type="number" min="1" max="999" value="1" inputmode="numeric" required></label>`;
+    const lijst = (vul) => Object.keys(cats).map(c => `<div class="matcat"><div class="tl">${esc(c)}</div>${cats[c].map(a => `<label class="matin"><span>${esc(a.maat)}${vul ? '' : ` <small class="meta">(nu ${V.get(loc, a.id)})</small>`}</span><input type="number" min="0" max="9999" inputmode="numeric" name="n_${esc(a.id)}" value="${vul && V.tel[loc] ? V.get(loc, a.id) : ''}" placeholder="0"></label>`).join('')}</div>`).join('');
+    let body = '';
+    if (soort === 'uit') body = kies + `<fieldset><legend>Waarom?</legend><div class="seg">${['Kapot', 'Kwijt', 'Anders'].map((r, i) => `<label><input type="radio" name="reden" value="${r}" ${i === 0 ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></fieldset>
+      <label class="fld">Toelichting (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: rits stuk, scheur in de mouw"></label>`;
+    if (soort === 'terug') body = kies + `<label class="fld">Toelichting (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: gerepareerd, teruggevonden"></label>`;
+    if (soort === 'erbij') body = kies + `<label class="fld">Toelichting (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: nieuw besteld via kantoor"></label>`;
+    if (soort === 'tellen') body = `<p>Tel alles wat op ${esc(locNaam(loc))} ligt en vul per artikel het aantal in. Lege velden tellen als 0. ${V.tel[loc] ? 'De huidige aantallen staan al ingevuld.' : ''}</p>${lijst(true)}<label class="fld">Opmerking (optioneel)<input name="opmerking" value="${/^(4|5|6)$/.test(String(new Date().getMonth())) ? 'Telling begin seizoen' : ''}" placeholder="Bijvoorbeeld: telling begin seizoen"></label>`;
+    if (soort === 'verplaatsen') body = `<p>Vul in hoeveel er van ${esc(locNaam(loc))} naar een andere locatie gaat.</p>
+      <fieldset><legend>Naar</legend><div class="seg col">${D.locaties.filter(l => l.id !== loc).map((l, i) => `<label><input type="radio" name="naar" value="${l.id}" ${i === 0 ? 'checked' : ''}><span>${esc(l.naam)}</span></label>`).join('')}</div></fieldset>
+      ${lijst(false)}<label class="fld">Opmerking (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: drukke week op De Steven"></label>`;
+    app.innerHTML = header(titel, 'Algemeen materiaal · ' + locNaam(loc), '#/materiaal?loc=' + loc) + `<main><form class="form" novalidate>${body}
+      <div class="by">Door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · ${esc(nuWeek())}</div><div class="err hidden"></div>
+      <button class="btn" type="submit">Opslaan</button></form></main>` + nav('mat');
+    const f = $('form');
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), err = $('.err', f), fout = (x) => { err.textContent = x; err.classList.remove('hidden'); };
+      const basis = { locatie: loc, naam: u.naam, rol: u.rol, week: nuWeek(), naar: '' };
+      let regels = [];
+      if (['uit', 'terug', 'erbij'].includes(soort)) {
+        const a = fd.get('artikel'), n = parseInt(fd.get('aantal'), 10);
+        if (!a) return fout('Kies een artikel.'); if (!(n > 0)) return fout('Vul een aantal in.');
+        let opm = (fd.get('opmerking') || '').trim();
+        if (soort === 'uit') opm = fd.get('reden') + (opm ? ': ' + opm : '');
+        regels = [Object.assign({}, basis, { soort, artikel: a, aantal: n, opmerking: opm })];
+      } else {
+        const opm = (fd.get('opmerking') || '').trim();
+        D.materiaal.artikelen.forEach(a => {
+          const n = parseInt(fd.get('n_' + a.id), 10) || 0;
+          if (soort === 'tellen') regels.push(Object.assign({}, basis, { soort: 'telling', artikel: a.id, aantal: n, opmerking: opm }));
+          else if (n > 0) regels.push(Object.assign({}, basis, { soort: 'verplaatst', artikel: a.id, aantal: n, naar: fd.get('naar'), opmerking: opm }));
+        });
+        if (soort === 'verplaatsen' && !regels.length) return fout('Vul bij minstens één artikel een aantal in.');
+        if (soort === 'verplaatsen') { const te = regels.filter(r => r.aantal > V.get(loc, r.artikel)); if (te.length && !(await vraag('Meer dan er ligt?', '', 'Bij ' + te.map(r => artNaam(r.artikel)).join(', ') + ' verplaats je meer dan er volgens de telling op ' + locNaam(loc) + ' ligt. Toch doorgaan?'))) return; }
+        if (soort === 'tellen' && !(await vraag('Telling opslaan', '', 'De aantallen van ' + locNaam(loc) + ' worden vervangen door deze telling.'))) return;
+      }
+      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Bezig…';
+      const r = await Api.addMateriaal(regels, code());
+      if (!r.ok) { if (r.code === 'toegang') return geenToegang(); fout(r.fout || 'Opslaan is mislukt.'); btn.disabled = false; btn.textContent = 'Opslaan'; return; }
+      await herlaad(); toast({ uit: 'Uit gebruik gezet', terug: 'Terug in gebruik', erbij: 'Toegevoegd', tellen: 'Telling opgeslagen', verplaatsen: 'Verplaatst naar ' + locNaam(fd.get('naar')) }[soort]);
+      location.hash = '#/materiaal?loc=' + loc;
+    });
+  }
+
   function scrVerplaatsen(q) {
     if (!eisGebruiker()) return;
     const eenBoot = q.get('boot') ? boot(q.get('boot')) : null;
@@ -491,6 +591,9 @@
         <h2>Boten verplaatsen</h2>
         <p>Verhuis een of meer boten naar een andere locatie, bijvoorbeeld naar de winterstalling of naar De Steven voor een drukke week.</p>
         <a class="btn" href="#/verplaatsen?van=${loc}">⇄ Boten verplaatsen</a>
+        <h2>QR-code voor de opslag</h2>
+        <p>Hang deze code in de opslag van het algemene materiaal. Wie hem scant, komt direct bij het materiaal van deze locatie.</p>
+        <div class="stickers"><div class="stk"><div class="qr" data-url="${esc(base + '?m=' + encodeURIComponent(loc))}"></div><b>Algemeen materiaal</b><small>${esc(locNaam(loc))} · scan om te melden</small></div></div>
         <h2>QR-stickers printen</h2>
         <p>Elke QR-code verwijst naar <span class="mono">${esc(base)}?b=…</span> met het nummer van de boot. Een nieuwe boot voeg je toe in de Google Sheet (tabblad "Boten"). Daarna staat hij hier en kun je zijn sticker printen.</p>
         <div class="filters">${D.locaties.map(l => `<a class="fchip ${loc === l.id ? 'on' : ''}" href="#/beheer?loc=${l.id}">${esc(l.naam)}</a>`).join('')}</div>
@@ -544,6 +647,7 @@
   function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
   async function herlaad() {
     D = await Api.getAll();
+    D.materiaal = D.materiaal || { artikelen: [], minimum: [], log: [], ontbreekt: true };
     // Huidige locatie = laatste verplaatsing; anders de locatie uit de sheet. Het boot-ID (en de QR-code) blijft altijd hetzelfde.
     const laatste = {};
     D.meldingen.filter(m => m.type === 'verplaatsing').sort((a, b) => a.datum < b.datum ? -1 : 1).forEach(m => laatste[m.bootId] = m);
@@ -563,6 +667,9 @@
     if (seg[0] === 'ik') return scrIk(q);
     if (seg[0] === 'toegang') return scrCode(q);
     if ((seg[0] === 'klussen' || seg[0] === 'beheer') && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
+    if (seg[0] === 'materiaal' && seg[1] && ['tellen', 'verplaatsen', 'erbij'].includes(seg[1]) && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
+    if (seg[0] === 'materiaal' && seg[1]) return scrMatForm(seg[1], q);
+    if (seg[0] === 'materiaal') return scrMateriaal(q);
     if (seg[0] === 'verplaatsen' && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'verplaatsen') return scrVerplaatsen(q);
     if (seg[0] === 'klussen') return scrKlussen(q);
@@ -579,6 +686,8 @@
     app.innerHTML = '<div class="laden">Laden…</div>';
     try { await herlaad(); }
     catch (e) { app.innerHTML = '<main><p class="err">De gegevens konden niet worden geladen. Controleer je verbinding en probeer het opnieuw.</p></main>'; return; }
+    const mq = new URLSearchParams(location.search).get('m');
+    if (mq) { history.replaceState(null, '', location.pathname + '#/materiaal?loc=' + encodeURIComponent(mq)); }
     const b = new URLSearchParams(location.search).get('b');
     if (b) { history.replaceState(null, '', location.pathname + '#/boot/' + encodeURIComponent(b)); }
     window.addEventListener('hashchange', route);

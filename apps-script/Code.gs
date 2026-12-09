@@ -5,6 +5,7 @@
  * Het levert de gegevens aan de website en schrijft nieuwe meldingen weg.
  *
  * Eenmalig instellen: zie INSTALLATIE.md
+ * Versie 3 (december 2026): algemeen materiaal (aantallen per locatie).
  * Versie 2 (december 2026): toegangscodes in tabblad Instellingen, verplaatsen van boten, meerdere meldingen tegelijk.
  *  1. Extensies > Apps Script, plak dit bestand in Code.gs en sla op.
  *  2. Kies bovenin de functie "installeer" en klik op Uitvoeren (geef toestemming).
@@ -19,6 +20,36 @@ const TABS = {
   Weken: ['label', 'van', 'tot'],
   Meldingen: ['id', 'datum', 'week', 'bootId', 'type', 'naam', 'rol', 'soort', 'onderdeel', 'beschrijving', 'inzetbaar', 'oplossing', 'refs', 'actie', 'foto', 'verborgen']
 };
+// ---------- algemeen materiaal (aantallen per locatie, geen tags) ----------
+const MAT_TABS = {
+  'Algemeen materiaal': ['id', 'categorie', 'maat'],
+  'Materiaallog': ['id', 'datum', 'week', 'locatie', 'artikel', 'soort', 'aantal', 'naar', 'naam', 'rol', 'opmerking', 'verborgen'],
+  'Minimum': ['locatie', 'artikel', 'minimum']
+};
+const MAT_START = [
+  ['ZV-25', 'Zwemvesten', '25–40 kg'], ['ZV-40', 'Zwemvesten', '40–60 kg'], ['ZV-60', 'Zwemvesten', '60–80 kg'], ['ZV-80', 'Zwemvesten', '80+ kg'],
+  ['WS-XS', 'Wetsuits', 'XS'], ['WS-S', 'Wetsuits', 'S'], ['WS-M', 'Wetsuits', 'M'], ['WS-L', 'Wetsuits', 'L'], ['WS-XL', 'Wetsuits', 'XL'],
+  ['TV-XS', 'Trapezevesten', 'XS'], ['TV-S', 'Trapezevesten', 'S'], ['TV-M', 'Trapezevesten', 'M'], ['TV-L', 'Trapezevesten', 'L'], ['TV-XL', 'Trapezevesten', 'XL'],
+  ['HE-S', 'Helmen', 'S'], ['HE-M', 'Helmen', 'M'], ['HE-L', 'Helmen', 'L'],
+  ['AN-DAN', 'Ankers', 'Danforth'], ['AN-POOL', 'Ankers', 'Poolanker'], ['AN-PAR', 'Ankers', 'Paraplu-anker'],
+  ['BOEI', 'Boeien', 'Boei']
+];
+function materiaalTabs_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  Object.keys(MAT_TABS).forEach(naam => {
+    let sh = ss.getSheetByName(naam);
+    if (!sh) {
+      sh = ss.insertSheet(naam);
+      sh.appendRow(MAT_TABS[naam]); sh.setFrozenRows(1);
+      sh.getRange(1, 1, 1, MAT_TABS[naam].length).setFontWeight('bold').setBackground('#e6f4f4');
+      if (naam === 'Algemeen materiaal') sh.getRange(2, 1, MAT_START.length, 3).setValues(MAT_START);
+      if (naam === 'Materiaallog') sh.getRange('B:B').setNumberFormat('yyyy-mm-dd hh:mm');
+    }
+  });
+}
+// Eenmalig uitvoeren na de update (gebeurt anders automatisch bij het eerste gebruik)
+function materiaalAanmaken() { materiaalTabs_(); return 'Klaar'; }
+
 const FOTOMAP = 'Materiaaloverzicht foto\'s';
 
 // Startgegevens voor Us Hiem, De Steven en De Viking (tagnummers uit de overdrachtsheet). Alleen gebruikt door "installeer".
@@ -46,6 +77,7 @@ function installeer() {
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
   fotomap_();
   instellingen_();
+  materiaalTabs_();
   return 'Klaar';
 }
 
@@ -60,6 +92,7 @@ const dag_ = (d) => d instanceof Date ? Utilities.formatDate(d, tz_(), 'yyyy-MM-
 const tijdstip_ = (d) => d instanceof Date ? d.toISOString() : String(d || '');
 
 function alles_() {
+  materiaalTabs_();
   const onderdelen = {};
   rijen_('Onderdelen').forEach(r => (onderdelen[r.type] = onderdelen[r.type] || []).push(String(r.onderdeel)));
   return {
@@ -67,6 +100,12 @@ function alles_() {
     boten: rijen_('Boten').map(r => ({ id: String(r.id), type: String(r.type), nummer: String(r.nummer), locatie: String(r.locatie), sectie: String(r.sectie), status: String(r.status) })),
     onderdelen: onderdelen,
     weken: rijen_('Weken').map(r => ({ label: String(r.label), van: dag_(r.van), tot: dag_(r.tot) })),
+    materiaal: {
+      artikelen: rijen_('Algemeen materiaal').map(r => ({ id: String(r.id), categorie: String(r.categorie), maat: String(r.maat) })),
+      minimum: rijen_('Minimum').map(r => ({ locatie: String(r.locatie), artikel: String(r.artikel), minimum: Number(r.minimum) || 0 })),
+      log: rijen_('Materiaallog').filter(r => !r.verborgen).map(r => ({ id: String(r.id), datum: tijdstip_(r.datum), week: String(r.week), locatie: String(r.locatie),
+        artikel: String(r.artikel), soort: String(r.soort), aantal: Number(r.aantal) || 0, naar: String(r.naar), naam: String(r.naam), rol: String(r.rol), opmerking: String(r.opmerking) }))
+    },
     meldingen: rijen_('Meldingen').filter(r => !r.verborgen).map(r => ({
       id: String(r.id), datum: tijdstip_(r.datum), week: String(r.week), bootId: String(r.bootId), type: String(r.type),
       naam: String(r.naam), rol: String(r.rol), soort: String(r.soort), onderdeel: String(r.onderdeel), beschrijving: String(r.beschrijving),
@@ -102,6 +141,35 @@ function niveau_(code) {
   if (code === s.kadercode) return 1;
   return 0;
 }
+// Materiaal: telling, uit (uit gebruik), terug (terug in gebruik), erbij (aangeschaft), verplaatst
+const MAT_SOORTEN_ = { uit: 0, terug: 0, erbij: 1, telling: 1, verplaatst: 1 };   // minimaal niveau
+function materiaalOpslaan_(body) {
+  materiaalTabs_();
+  const regels = body.regels || [];
+  if (!regels.length) return { ok: true };
+  if (regels.length > 200) return { ok: false, fout: 'Te veel regels tegelijk' };
+  const n = niveau_(body.code);
+  const locaties = rijen_('Locaties').map(r => String(r.id));
+  const artikelen = rijen_('Algemeen materiaal').map(r => String(r.id));
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Materiaallog');
+  const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : [];
+  const t = (s, k) => String(s || '').slice(0, k || 500);
+  const rijen = [];
+  for (const r of regels) {
+    if (!(r.soort in MAT_SOORTEN_)) return { ok: false, fout: 'Onbekende soort' };
+    if (n < MAT_SOORTEN_[r.soort]) { foutPoging_(); return { ok: false, fout: 'Geen toegang: hiervoor is de kadercode nodig', code: 'toegang' }; }
+    if (locaties.indexOf(String(r.locatie)) < 0) return { ok: false, fout: 'Onbekende locatie' };
+    if (artikelen.indexOf(String(r.artikel)) < 0) return { ok: false, fout: 'Onbekend artikel' };
+    if (r.soort === 'verplaatst' && locaties.indexOf(String(r.naar)) < 0) return { ok: false, fout: 'Onbekende locatie' };
+    const aantal = Math.max(0, Math.min(9999, Math.round(Number(r.aantal) || 0)));
+    if (ids.indexOf(String(r.id)) >= 0) continue;
+    ids.push(String(r.id));
+    rijen.push([t(r.id, 60), new Date(r.datum || Date.now()), t(r.week, 40), t(r.locatie, 20), t(r.artikel, 30), r.soort, aantal, t(r.naar, 20), t(r.naam, 80), t(r.rol, 60), t(r.opmerking), '']);
+  }
+  if (rijen.length) sh.getRange(sh.getLastRow() + 1, 1, rijen.length, rijen[0].length).setValues(rijen);
+  return { ok: true, opgeslagen: rijen.length };
+}
+
 // Eenmalig uitvoeren na de update: maakt het tabblad Instellingen aan (als het er nog niet is).
 function instellingenAanmaken() { instellingen_(); return 'Klaar'; }
 
@@ -130,6 +198,7 @@ function doPost(e) {
     lock.waitLock(25000);
     const body = JSON.parse(e.postData.contents);
     let lijst;
+    if (body.actie === 'materiaal') return json_(materiaalOpslaan_(body));
     if (body.actie === 'melding') lijst = [body.melding || {}];
     else if (body.actie === 'meldingen') lijst = body.meldingen || [];
     else return json_({ ok: false, fout: 'Onbekende actie' });
