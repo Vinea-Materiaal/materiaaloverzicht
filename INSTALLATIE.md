@@ -34,3 +34,16 @@ Nieuw: de toegangscodes staan in de sheet en worden door het script gecontroleer
 1. Extensies › Apps Script › plak de nieuwe `Code.gs` over de oude en sla op.
 2. Kies de functie **materiaalAanmaken** › Uitvoeren. Er komen drie tabbladen bij: **Algemeen materiaal** (de artikelen), **Materiaallog** (alle tellingen en wijzigingen) en **Minimum** (optioneel: per locatie en artikel een minimumaantal; daaronder wordt het rood).
 3. Implementeren › Implementaties beheren › potloodje › Nieuwe versie › Implementeren.
+
+
+## Update naar versie 4 (toegangsniveaus)
+
+1. Open de Google Sheet › Extensies › Apps Script.
+2. Vervang alles in Code.gs door de nieuwe versie en klik op Opslaan.
+3. Kies bovenin de functie `instellingenAanmaken` en klik op Uitvoeren. In het tabblad Instellingen staan daarna vier codes:
+   instructeurscode, kadercode, kluscode (de oude beheercode) en beheercode (nieuw).
+4. Implementeren › Implementaties beheren › potloodje › Versie: Nieuwe versie › Implementeren. De URL blijft hetzelfde.
+5. Pas daarna wordt de nieuwe site gepubliceerd.
+
+Niveaus: 1 instructeur/anders · 2 schipper, zeilcoach · 3 HI, kluscommissie · 4 beheerder.
+Zonder geldige code geeft het script geen gegevens meer terug.

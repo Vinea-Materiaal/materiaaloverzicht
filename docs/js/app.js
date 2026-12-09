@@ -6,7 +6,7 @@
   const app = $('#app');
 
   let D = null;           // alle gegevens
-  const ROLLEN = ['HI', 'Zeilcoach', 'Schipper', 'Instructeur', 'Kluscommissie', 'Anders'];
+  const ROLLEN = ['Instructeur', 'Schipper', 'Zeilcoach', 'HI', 'Kluscommissie', 'Beheerder', 'Anders'];
   const SOORTEN = { ontbreekt: 'Ontbreekt', kapot: 'Kapot', 'werkt slecht': 'Werkt slecht' };
   const OPLOSSING = { definitief: 'Definitief gerepareerd', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Lukt niet: onderdeel nodig' };
   const STAAT = { open: 'Open', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Onderdeel nodig', gerepareerd: 'Gerepareerd' };
@@ -21,43 +21,44 @@
   // Eenvoudige drempel: een gedeelde code, onthouden op dit apparaat.
   // Toegang: { code, niveau } op dit apparaat. Het script controleert de code (en bij klussen/verplaatsen opnieuw).
   function toegang() { try { return JSON.parse(localStorage.getItem('vm_toegang')) || null; } catch (e) { return null; } }
-  function niveau() {
-    const t = toegang(); if (t) return t.niveau || 0;
-    let h = ''; try { h = localStorage.getItem('vm_beheer') || ''; } catch (e) { }   // oude manier (alleen demo)
-    if (Api.LIVE) return 0;
-    return h === APP_CONFIG.BEHEER_HASH ? 2 : h === APP_CONFIG.KADER_HASH ? 1 : 0;
-  }
+  // 0 = geen toegang, 1 = instructeur, 2 = kader, 3 = klus, 4 = beheer
+  function niveau() { const t = toegang(); return t && t.v === 4 ? t.niveau || 0 : 0; }
   const code = () => (toegang() || {}).code || '';
-  function geenToegang() { try { localStorage.removeItem('vm_toegang'); } catch (e) { } toast('De toegangscode klopt niet meer. Vul hem opnieuw in.'); location.hash = '#/toegang?terug=' + encodeURIComponent(location.hash); }
-  const beheer = () => niveau() >= 2, kader = () => niveau() >= 1;
-  async function sha(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); }
+  function geenToegang() { try { localStorage.removeItem('vm_toegang'); } catch (e) { } toast('De toegangscode klopt niet meer. Vul hem opnieuw in.'); location.hash = '#/ik?terug=' + encodeURIComponent(location.hash); }
+  const kader = () => niveau() >= 2, klus = () => niveau() >= 3, beheer = () => niveau() >= 4;
+  const CODENAAM = ['', 'de instructeurscode', 'de kadercode', 'de kluscode', 'de beheercode'];
+  const NIVNAAM = ['geen', 'instructeur', 'kader (overzicht)', 'kluscommissie (klussen)', 'beheer'];
   // Controleert een code: geeft niveau 0/1/2 terug, gooit een fout bij geen verbinding.
-  async function codeNiveau(c) {
-    let n = await Api.check(c);
-    if (n === null) { const h = await sha(c); n = h === APP_CONFIG.BEHEER_HASH ? 2 : h === APP_CONFIG.KADER_HASH ? 1 : 0; }
-    return n || 0;
-  }
-  function bewaarToegang(c, n) { try { localStorage.setItem('vm_toegang', JSON.stringify({ code: c, niveau: n })); localStorage.removeItem('vm_beheer'); } catch (err) { } }
-  // Welke rol welke code nodig heeft: 0 geen, 1 kadercode, 2 beheercode
-  const ROL_NIVEAU = { HI: 1, Zeilcoach: 1, Schipper: 1, Kluscommissie: 2 };
-  const rolNiveau = (rollen) => rollen.reduce((m, r) => Math.max(m, ROL_NIVEAU[r] || 0), 0);
-  // Pop-up voor de toegangscode. Geeft {niveau} terug, 'instructeur' of null (annuleren).
+  async function codeNiveau(c) { return (await Api.check(c)) || 0; }
+  function bewaarToegang(c, n) { try { localStorage.setItem('vm_toegang', JSON.stringify({ code: c, niveau: n, v: 4 })); localStorage.removeItem('vm_beheer'); } catch (err) { } }
+  // Welke rol welke code nodig heeft (1 instructeurscode, 2 kadercode, 3 kluscode, 4 beheercode)
+  const ROL_NIVEAU = { Instructeur: 1, Anders: 1, Schipper: 2, Zeilcoach: 2, HI: 3, Kluscommissie: 3, Beheerder: 4 };
+  const rolNiveau = (rollen) => rollen.reduce((m, r) => Math.max(m, ROL_NIVEAU[r] || 1), 1);
+  const opsom = (l) => l.length > 1 ? l.slice(0, -1).join(', ') + ' en ' + l[l.length - 1] : l[0];
+  // Pop-up voor de toegangscode. Geeft {niveau, alleenInstructeur} terug, of null (annuleren).
   function codeVraag(nodig, rollen) {
     return new Promise((res) => {
       const o = document.createElement('div'); o.className = 'modal';
-      const welke = nodig >= 2 ? 'de beheercode (kluscommissie)' : 'de kadercode';
-      o.innerHTML = `<form class="mbox"><b>Toegangscode</b>
-        <p>Vul ${welke} in om de rol${rollen.length > 1 ? 'len' : ''} ${esc(rollen.length > 1 ? rollen.slice(0, -1).join(', ') + ' en ' + rollen[rollen.length - 1] : rollen[0])} te gebruiken. Je telefoon onthoudt hem.</p>
+      o.innerHTML = `<form class="mbox"><b>Toegangscode</b><p class="cv-tekst"></p>
         <input type="password" name="code" autocomplete="off" required placeholder="Toegangscode">
         <div class="err hidden"></div>
         <div class="mrow"><button type="button" class="btn ghost" data-x>Annuleren</button><button class="btn" type="submit">Openen</button></div>
-        <button type="button" class="linkbtn" data-i>Geen code? Verder als instructeur</button></form>`;
+        <button type="button" class="linkbtn" data-i>Alleen de instructeurscode? Verder als instructeur</button></form>`;
       document.body.appendChild(o);
-      const inp = $('input', o), er = $('.err', o), bt = $('button[type=submit]', o);
-      inp.focus();
+      const inp = $('input', o), er = $('.err', o), bt = $('button[type=submit]', o), li = $('[data-i]', o);
+      let alleenInstr = false;
+      const tekst = () => {
+        $('.cv-tekst', o).textContent = 'Vul ' + CODENAAM[nodig] + ' in' + (alleenInstr ? ' om als instructeur verder te gaan.' : ' voor de rol' + (rollen.length > 1 ? 'len ' : ' ') + opsom(rollen) + '.') + ' Je telefoon onthoudt hem.';
+        li.classList.toggle('hidden', nodig <= 1);
+      };
+      tekst(); inp.focus();
       const fout = (t) => { er.textContent = t; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; };
       $('[data-x]', o).onclick = () => { o.remove(); res(null); };
-      $('[data-i]', o).onclick = () => { o.remove(); res('instructeur'); };
+      li.onclick = () => {
+        alleenInstr = true; nodig = 1; er.classList.add('hidden');
+        if (niveau() >= 1) { o.remove(); return res({ niveau: niveau(), alleenInstructeur: true }); }
+        tekst(); inp.value = ''; inp.focus();
+      };
       $('form', o).onsubmit = async (e) => {
         e.preventDefault();
         const c = inp.value.trim(); if (!c) return;
@@ -65,18 +66,26 @@
         let n;
         try { n = await codeNiveau(c); } catch (err) { return fout('Geen verbinding. Probeer het opnieuw.'); }
         if (!n) return fout('Deze code klopt niet.');
-        if (n < nodig) return fout('Deze code geeft alleen toegang tot het overzicht. Voor de kluscommissie heb je de beheercode nodig.');
-        bewaarToegang(c, n); o.remove(); res({ niveau: n });
+        if (n < nodig) return fout('Deze code hoort bij een andere rol. Voor ' + opsom(rollen) + ' heb je ' + CODENAAM[nodig] + ' nodig.');
+        bewaarToegang(c, n); o.remove(); res({ niveau: n, alleenInstructeur: alleenInstr });
       };
     });
   }
+  // ---------- welkom (zonder code) ----------
+  function scrWelkom(terug) {
+    app.innerHTML = `<main class="welkom"><div class="wk-logo">⛵</div>
+      <h1>Welkom op de materiaalbeheersite van Vinea Zeilscholen</h1>
+      <p>Hier houden instructeurs en staf van Vinea bij hoe het met de boten en het materiaal gaat.</p>
+      <a class="btn" href="#/ik?terug=${encodeURIComponent(terug || '#/')}">Ik ben instructeur of staf bij Vinea</a>
+      <p class="meta">Ben je cursist, ouder of bezoeker? Dan hoef je hier niets te doen. Zie je schade aan een boot, meld het dan aan een instructeur.</p></main>`;
+  }
   function scrCode(q) {
     const terug = q.get('terug') || '#/klussen';
-    app.innerHTML = header('Toegang', 'Kluscommissie en beheer', '#/') + `<main><form class="form">
-      <p>Het overzicht is voor kaderleden (hoofdinstructeur, zeilcoach, kluscommissie). De klussenlijst en het beheer zijn voor de kluscommissie en de beheerders. Vul je toegangscode in. Je telefoon onthoudt hem.</p>
+    app.innerHTML = header('Toegang', 'Hogere toegangscode', '#/') + `<main><form class="form">
+      <p>Voor deze pagina heb je een hogere toegangscode nodig. Het overzicht is voor schippers en zeilcoaches (kadercode), de klussenlijst en het verplaatsen van boten voor de hoofdinstructeur en de kluscommissie (kluscode), en het beheer voor de beheerder (beheercode). Je telefoon onthoudt de code.</p>
       <label class="fld">Toegangscode<input name="code" type="password" autocomplete="off" required></label>
       <div class="err hidden"></div><button class="btn" type="submit">Openen</button>
-      <p class="meta">Schade of een reparatie melden kan iedereen, zonder code, via de pagina van de boot.</p></form></main>` + nav('');
+      <p class="meta">Een bootcontrole of schademelding doen kan met de instructeurscode, via de pagina van de boot.</p></form></main>` + nav('');
     $('form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const c = new FormData(e.target).get('code').trim(), er = $('.err'), bt = $('button[type=submit]', e.target);
@@ -85,7 +94,8 @@
       try { n = await codeNiveau(c); } catch (err) { er.textContent = 'Geen verbinding. Probeer het opnieuw.'; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; return; }
       if (!n) { er.textContent = 'Deze code klopt niet.'; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; return; }
       bewaarToegang(c, n);
-      location.hash = n >= 2 || !/klussen|beheer|verplaats/.test(terug) ? terug : '#/';
+      if (!D) { try { await herlaad(); } catch (err) { } }
+      location.hash = terug;
     });
   }
 
@@ -174,9 +184,10 @@
     return `<div class="lockeuze">${D.locaties.map(l => `<a class="${actief === l.id ? 'on' : ''}" href="${href(l.id)}" data-loc="${l.id}">${esc(l.naam)}</a>`).join('')}</div>`;
   }
   function nav(active) {
+    if (!D) return '';
     const l = gekozenLoc() || (D.locaties[0] ? D.locaties[0].id : '');
     const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
-    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
+    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${klus() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') : ''}${beheer() ? it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
   }
   function gebrekKaart(g, opts) {
     opts = opts || {};
@@ -222,7 +233,7 @@
       ${kader() ? `<a class="loc" href="#/locatie/${loc}" style="margin-top:12px"><div><b>Overzicht ${esc(locNaam(loc))}</b><div class="meta">Aantallen per type, bestellijst en wat er nog bekeken moet worden</div></div><div class="nums">${(() => { const bs = D.boten.filter(b => b.locatie === loc && actief(b)); return `<span class="n ok">${bs.filter(b => status(b.id).s === 'ja').length}</span><span class="n nee">${bs.filter(b => status(b.id).s === 'nee').length}</span>`; })()}</div></a>` : ''}
       <h2>Algemeen materiaal</h2>${matBlok(loc)}
       <h2>Boten · kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}`}
-      ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
+      ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/ik">Andere rol of hogere toegangscode? Tik hier of rechtsboven op je naam.</a></p>`}
     </main>` + nav('start');
   }
   const cfgNaam = () => (window.APP_CONFIG && APP_CONFIG.NAAM) || 'Materiaaloverzicht';
@@ -294,7 +305,7 @@
         <a class="btn" href="#/boot/${esc(id)}/schade">+ Schademelding</a>
         <a class="btn dark" href="#/boot/${esc(id)}/reparatie">✓ Reparatiemelding</a>
         <a class="btn ghost" href="#/boot/${esc(id)}/controle">Bootcontrole</a>
-        ${beheer() ? `<a class="btn ghost" href="#/verplaatsen?boot=${encodeURIComponent(id)}">⇄ Verplaatsen naar andere locatie</a>` : ''}
+        ${klus() ? `<a class="btn ghost" href="#/verplaatsen?boot=${encodeURIComponent(id)}">⇄ Verplaatsen naar andere locatie</a>` : ''}
       </div>
       <h2>Open meldingen <small>${og.length}</small></h2>
       ${og.length ? og.map(g => gebrekKaart(g)).join('') : '<p class="leeg">Geen openstaande meldingen.</p>'}
@@ -532,14 +543,14 @@
   function scrIk(q) {
     const u = user() || { naam: '', rol: '' };
     const terug = q.get('terug') || '#/';
-    const niv = ['geen code (instructeur)', 'kader: overzicht', 'kluscommissie en beheer'][niveau()];
-    app.innerHTML = header('Wie ben je?', '', user() ? terug : '') + `<main>
+    const niv = NIVNAAM[niveau()];
+    app.innerHTML = header('Wie ben je?', '', user() && niveau() ? terug : '') + `<main>
       ${user() ? `<div class="ingelogd">Ingelogd als <b>${esc(u.naam)}</b> (${esc(u.rol)})<br><span class="meta">Toegang: ${niv}</span></div>` : (niveau() ? `<div class="ingelogd"><span class="meta">Toegang op deze telefoon: ${niv}</span></div>` : '')}
       <form class="form">
       <p>Vul één keer je naam en rol in. Je telefoon onthoudt dit, en het komt bij elke melding te staan zodat anderen weten wie ze kunnen bellen.</p>
       <label class="fld">Naam<input name="naam" value="${esc(u.naam)}" required autocomplete="given-name" placeholder="Voornaam en eventueel achternaam"></label>
       <fieldset><legend>Rol <small class="meta" style="font-weight:400">(meerdere mogelijk)</small></legend><div class="seg wrap">${ROLLEN.map(r => `<label><input type="checkbox" name="rol" value="${r}" ${(u.rol || '').split(', ').includes(r) ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div>
-        <p class="meta" style="margin:8px 0 0">HI, zeilcoach en schipper vragen de kadercode, kluscommissie de beheercode. Instructeur kan zonder code.</p></fieldset>
+        <p class="meta" style="margin:8px 0 0">Na "Verder" vraagt de site de code die bij je rol hoort: instructeur de instructeurscode, schipper en zeilcoach de kadercode, HI en kluscommissie de kluscode, beheerder de beheercode.</p></fieldset>
       <div class="meta">Week: <b>${esc(nuWeek())}</b> (gaat automatisch)</div>
       <div class="err hidden"></div>
       <button class="btn" type="submit">Verder</button></form>
@@ -549,7 +560,7 @@
         <p class="meta">"Andere gebruiker" wist alleen naam en rollen. "Uitloggen" wist ook de toegangscode op deze telefoon. Meldingen blijven altijd bewaard.</p></div>` : ''}
     </main>`;
     const ws = $('#wissel'); if (ws) ws.addEventListener('click', () => { clearUser(); toast('Vul de nieuwe gebruiker in'); scrIk(q); });
-    const ul = $('#uitlog'); if (ul) ul.addEventListener('click', () => { clearUser(); try { localStorage.removeItem('vm_beheer'); localStorage.removeItem('vm_toegang'); } catch (e) { } toast('Je bent uitgelogd'); location.hash = '#/'; });
+    const ul = $('#uitlog'); if (ul) ul.addEventListener('click', () => { clearUser(); try { localStorage.removeItem('vm_beheer'); localStorage.removeItem('vm_toegang'); } catch (e) { } Api.wisCache(); D = null; toast('Je bent uitgelogd'); location.hash = '#/'; route(); });
     $('form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim();
@@ -557,15 +568,18 @@
       if (!naam || !rollen.length) { const er = $('.err'); er.textContent = 'Vul je naam in en kies minstens één rol.'; er.classList.remove('hidden'); return; }
       const nodig = rolNiveau(rollen);
       if (nodig > niveau()) {
-        const r = await codeVraag(nodig, rollen.filter(x => ROL_NIVEAU[x]));
+        const hoog = rollen.filter(x => (ROL_NIVEAU[x] || 1) > niveau());
+        const r = await codeVraag(nodig, hoog.length ? hoog : rollen);
         if (r === null) return;
-        if (r === 'instructeur') {
-          rollen = rollen.filter(x => !ROL_NIVEAU[x] || ROL_NIVEAU[x] <= niveau());
+        if (r.alleenInstructeur) {
+          rollen = rollen.filter(x => (ROL_NIVEAU[x] || 1) <= niveau());
           if (!rollen.length) rollen = ['Instructeur'];
           toast('Opgeslagen als ' + rollen.join(', '));
-        } else toast(r.niveau >= 2 ? 'Toegang: overzicht, klussen en beheer' : 'Toegang: overzicht');
+        } else toast('Toegang: ' + NIVNAAM[r.niveau]);
       }
-      setUser({ naam, rol: rollen.join(', ') }); location.hash = terug;
+      setUser({ naam, rol: rollen.join(', ') });
+      if (!D) { try { await herlaad(); } catch (err) { if (err.toegang) { geenToegang(); return; } } }
+      if (location.hash === terug) route(); else location.hash = terug;
     });
   }
 
@@ -581,6 +595,7 @@
     const u = user();
     app.innerHTML = header('Klussenlijst', 'Voor de kluscommissie') + demoBanner() + `<main>
       <p>Alle openstaande gebreken, met de boten die niet inzetbaar zijn bovenaan. Pak een klus op, meld dat een onderdeel besteld is of meld de reparatie.</p>
+      <a class="btn ghost" href="#/verplaatsen${loc ? '?van=' + loc : ''}" style="margin-bottom:12px">⇄ Boten verplaatsen (bijv. naar de winterstalling)</a>
       <div class="filters">${fl('alle', 'Alles')}${fl('nee', 'Boot niet inzetbaar')}${fl('onderdeel', 'Onderdeel nodig')}${fl('tijdelijk', 'Tijdelijk opgelost')}${fl('vrij', 'Nog niet opgepakt')}</div>
       <div class="filters">${fl('mijn', '👤 Mijn klussen')}${fl('per', '👥 Per klusser')}</div>
       ${D.locaties.length > 1 ? `<div class="filters">${['', ...D.locaties.map(l => l.id)].map(l => `<a class="fchip ${loc === l ? 'on' : ''}" href="#/klussen?f=${filt}${l ? '&loc=' + l : ''}">${l ? esc(locNaam(l)) : 'Alle locaties'}</a>`).join('')}</div>` : ''}
@@ -844,6 +859,8 @@
     const [p, qs] = h.split('?'); const q = new URLSearchParams(qs || '');
     const seg = p.split('/').filter(Boolean);
     window.scrollTo(0, 0);
+    if (seg[0] === 'ik') return scrIk(q);
+    if (niveau() < 1 || !D) return scrWelkom(seg[0] === 'welkom' ? q.get('terug') : (seg[0] === 'toegang' ? q.get('terug') : '#' + h));
     if (!seg.length) { if (q.get('loc')) kiesLoc(q.get('loc')); return scrStart(); }
     if (seg[0] === 'locatie' && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'locatie') return scrLocatie(seg[1]);
@@ -852,11 +869,11 @@
     if (seg[0] === 'boot') return scrBoot(decodeURIComponent(seg[1]));
     if (seg[0] === 'ik') return scrIk(q);
     if (seg[0] === 'toegang') return scrCode(q);
-    if ((seg[0] === 'klussen' || seg[0] === 'beheer') && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
+    if ((seg[0] === 'klussen' && !klus()) || (seg[0] === 'beheer' && !beheer())) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'materiaal' && seg[1] && ['tellen', 'verplaatsen', 'erbij'].includes(seg[1]) && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'materiaal' && seg[1]) return scrMatForm(seg[1], q);
     if (seg[0] === 'materiaal') return scrMateriaal(q);
-    if (seg[0] === 'verplaatsen' && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
+    if (seg[0] === 'verplaatsen' && !klus()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'verplaatsen') return scrVerplaatsen(q);
     if (seg[0] === 'klussen') return scrKlussen(q);
     if (seg[0] === 'beheer') return scrBeheer(q);
@@ -870,8 +887,18 @@
 
   (async function start() {
     app.innerHTML = '<div class="laden">Laden…</div>';
-    try { await herlaad(); }
-    catch (e) { app.innerHTML = '<main><p class="err">De gegevens konden niet worden geladen. Controleer je verbinding en probeer het opnieuw.</p></main>'; return; }
+    // Opgeslagen code opnieuw laten controleren (codes kunnen per seizoen veranderen)
+    const t = toegang();
+    if (t && t.code) {
+      try { const n = await codeNiveau(t.code); if (n) bewaarToegang(t.code, n); else localStorage.removeItem('vm_toegang'); } catch (e) { }
+    } else { try { localStorage.removeItem('vm_toegang'); } catch (e) { } }
+    if (niveau() >= 1) {
+      try { await herlaad(); }
+      catch (e) {
+        if (e.toegang) { try { localStorage.removeItem('vm_toegang'); } catch (x) { } D = null; }
+        else { app.innerHTML = '<main><p class="err">De gegevens konden niet worden geladen. Controleer je verbinding en probeer het opnieuw.</p></main>'; return; }
+      }
+    }
     const mq = new URLSearchParams(location.search).get('m');
     if (mq) { history.replaceState(null, '', location.pathname + '#/materiaal?loc=' + encodeURIComponent(mq)); }
     const b = new URLSearchParams(location.search).get('b');

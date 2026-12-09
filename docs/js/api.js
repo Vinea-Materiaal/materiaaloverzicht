@@ -9,6 +9,8 @@ window.Api = (function () {
   const CACHE = 'vm_live_cache_v1';
   const QUEUE = 'vm_queue_v1';
 
+  // De toegangscode op dit apparaat gaat mee met elke vraag aan het script
+  function code() { try { return (JSON.parse(localStorage.getItem('vm_toegang')) || {}).code || ''; } catch (e) { return ''; } }
   function store(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
   function load(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
 
@@ -22,14 +24,16 @@ window.Api = (function () {
         materiaal: { artikelen: mat.artikelen, minimum: mat.minimum, log: mat.log.concat(load(KEY_MAT) || []) } };
     }
     try {
-      const r = await fetch(cfg.API_URL + '?actie=alles', { cache: 'no-store' });
+      const r = await fetch(cfg.API_URL + '?actie=alles&code=' + encodeURIComponent(code()), { cache: 'no-store' });
       const data = await r.json();
+      if (data.code === 'toegang') { try { localStorage.removeItem(CACHE); } catch (e) { } const e = new Error('toegang'); e.toegang = true; throw e; }
       if (data.fout) throw new Error(data.fout);
       store(CACHE, data);
       flushQueue();
       data.meldingen = data.meldingen.concat(pending());
       return data;
     } catch (e) {
+      if (e.toegang) throw e;
       const c = load(CACHE);
       if (c) { c.offline = true; c.meldingen = c.meldingen.concat(pending()); return c; }
       throw e;
@@ -40,11 +44,12 @@ window.Api = (function () {
 
   // Netwerkfout = gooit; door de server geweigerd = { ok: false, fout }
   async function post(body) {
+    if (!body.code) body.code = code();
     const r = await fetch(cfg.API_URL, { method: 'POST', body: JSON.stringify(body) });
     return r.json();
   }
   async function send(m) {
-    const data = await post({ actie: 'melding', melding: m, code: m._code || '' });
+    const data = await post({ actie: 'melding', melding: m, code: m._code || code() });
     if (!data.ok) { const e = new Error(data.fout || 'Opslaan mislukt'); e.geweigerd = true; e.data = data; throw e; }
     return data;
   }
@@ -95,14 +100,17 @@ window.Api = (function () {
   }
 
   // Toegangscode laten controleren door het script. null = script kent dit nog niet (oude versie).
-  async function check(code) {
-    if (!LIVE) return null;
-    const r = await fetch(cfg.API_URL + '?actie=check&code=' + encodeURIComponent(code), { cache: 'no-store' });
+  // Demo (zonder script): vaste oefencodes. In de live versie controleert alleen het script.
+  const DEMO_CODES = { demo1: 1, demo2: 2, demo3: 3, demo4: 4 };
+  async function check(c) {
+    if (!LIVE) return DEMO_CODES[String(c).trim().toLowerCase()] || 0;
+    const r = await fetch(cfg.API_URL + '?actie=check&code=' + encodeURIComponent(c), { cache: 'no-store' });
     const d = await r.json();
     return typeof d.niveau === 'number' ? d.niveau : null;
   }
 
   function resetDemo() { localStorage.removeItem(KEY); localStorage.removeItem(KEY_MAT); }
+  function wisCache() { try { localStorage.removeItem(CACHE); } catch (e) { } }
 
-  return { LIVE, getAll, addMelding, addMeldingen, addMateriaal, check, resetDemo, flushQueue };
+  return { LIVE, wisCache, getAll, addMelding, addMeldingen, addMateriaal, check, resetDemo, flushQueue };
 })();

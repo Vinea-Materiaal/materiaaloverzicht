@@ -5,6 +5,7 @@
  * Het levert de gegevens aan de website en schrijft nieuwe meldingen weg.
  *
  * Eenmalig instellen: zie INSTALLATIE.md
+ * Versie 4 (december 2026): vier toegangsniveaus (instructeur, kader, klus, beheer); zonder code geen gegevens.
  * Versie 3 (december 2026): algemeen materiaal (aantallen per locatie).
  * Versie 2 (december 2026): toegangscodes in tabblad Instellingen, verplaatsen van boten, meerdere meldingen tegelijk.
  *  1. Extensies > Apps Script, plak dit bestand in Code.gs en sla op.
@@ -124,25 +125,44 @@ function instellingen_() {
   let sh = ss.getSheetByName('Instellingen');
   if (!sh) {
     sh = ss.insertSheet('Instellingen');
-    sh.getRange(1, 1, 3, 3).setValues([
-      ['naam', 'waarde', 'uitleg'],
-      ['kadercode', 'Kader2027', 'Code voor kaderleden (HI, zeilcoach): overzicht per locatie'],
-      ['beheercode', 'VineaKlus27', 'Code voor kluscommissie en beheer: klussen, verplaatsen, QR-codes']]);
+    sh.getRange(1, 1, 1, 3).setValues([['naam', 'waarde', 'uitleg']]);
     sh.setFrozenRows(1); sh.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#e6f4f4');
   }
-  const o = {};
-  sh.getDataRange().getValues().slice(1).forEach(r => { if (r[0]) o[String(r[0]).trim()] = String(r[1]).trim(); });
+  const lees = () => { const o = {}; sh.getDataRange().getValues().slice(1).forEach(r => { if (r[0]) o[String(r[0]).trim()] = String(r[1]).trim(); }); return o; };
+  let o = lees();
+  // Overstap naar versie 4: de oude beheercode wordt de kluscode; er komen een instructeurscode en een nieuwe beheercode bij.
+  if (!('kluscode' in o)) {
+    const v = sh.getDataRange().getValues();
+    for (let i = 1; i < v.length; i++) if (String(v[i][0]).trim() === 'beheercode') sh.getRange(i + 1, 1).setValue('kluscode');
+    o = lees();
+    const erbij = [];
+    if (!('instructeurscode' in o)) erbij.push(['instructeurscode', '2424', 'Niveau 1 · instructeur (en Anders): site openen, bootcontrole, schade en reparatie melden, materiaal uit/terug']);
+    if (!('kadercode' in o)) erbij.push(['kadercode', 'Kader2027', 'Niveau 2 · schipper en zeilcoach: daarnaast overzicht per locatie en materiaal tellen/verplaatsen/aanschaf']);
+    if (!('kluscode' in o)) erbij.push(['kluscode', 'VineaKlus27', 'Niveau 3 · hoofdinstructeur en kluscommissie: daarnaast klussenlijst en boten verplaatsen']);
+    erbij.push(['beheercode', 'VineaBeheer2027', 'Niveau 4 · beheerder: daarnaast Beheer (QR-codes, proefmeldingen)']);
+    sh.getRange(sh.getLastRow() + 1, 1, erbij.length, 3).setValues(erbij);
+    const w = sh.getDataRange().getValues();
+    for (let i = 1; i < w.length; i++) {
+      const k = String(w[i][0]).trim();
+      if (k === 'kadercode') sh.getRange(i + 1, 3).setValue('Niveau 2 · schipper en zeilcoach: daarnaast overzicht per locatie en materiaal tellen/verplaatsen/aanschaf');
+      if (k === 'kluscode') sh.getRange(i + 1, 3).setValue('Niveau 3 · hoofdinstructeur en kluscommissie: daarnaast klussenlijst en boten verplaatsen');
+    }
+    o = lees();
+  }
   return o;
 }
+// 0 = geen toegang, 1 = instructeur, 2 = kader, 3 = klus, 4 = beheer
 function niveau_(code) {
   const s = instellingen_(); code = String(code || '').trim();
   if (!code) return 0;
-  if (code === s.beheercode) return 2;
-  if (code === s.kadercode) return 1;
+  if (code === s.beheercode) return 4;
+  if (code === s.kluscode) return 3;
+  if (code === s.kadercode) return 2;
+  if (code === s.instructeurscode) return 1;
   return 0;
 }
 // Materiaal: telling, uit (uit gebruik), terug (terug in gebruik), erbij (aangeschaft), verplaatst
-const MAT_SOORTEN_ = { uit: 0, terug: 0, erbij: 1, telling: 1, verplaatst: 1 };   // minimaal niveau
+const MAT_SOORTEN_ = { uit: 1, terug: 1, erbij: 2, telling: 2, verplaatst: 2 };   // minimaal niveau
 function materiaalOpslaan_(body) {
   materiaalTabs_();
   const regels = body.regels || [];
@@ -157,7 +177,7 @@ function materiaalOpslaan_(body) {
   const rijen = [];
   for (const r of regels) {
     if (!(r.soort in MAT_SOORTEN_)) return { ok: false, fout: 'Onbekende soort' };
-    if (n < MAT_SOORTEN_[r.soort]) { foutPoging_(); return { ok: false, fout: 'Geen toegang: hiervoor is de kadercode nodig', code: 'toegang' }; }
+    if (n < MAT_SOORTEN_[r.soort]) { foutPoging_(); return { ok: false, fout: n ? 'Geen toegang: hiervoor is de kadercode nodig' : 'Geen toegang: vul je toegangscode opnieuw in', code: 'toegang' }; }
     if (locaties.indexOf(String(r.locatie)) < 0) return { ok: false, fout: 'Onbekende locatie' };
     if (artikelen.indexOf(String(r.artikel)) < 0) return { ok: false, fout: 'Onbekend artikel' };
     if (r.soort === 'verplaatst' && locaties.indexOf(String(r.naar)) < 0) return { ok: false, fout: 'Onbekende locatie' };
@@ -184,13 +204,15 @@ function doGet(e) {
       if (!n) foutPoging_();
       return json_({ niveau: n });
     }
+    // Zonder geldige code (minimaal instructeur) geen gegevens
+    if (niveau_(p.code) < 1) { foutPoging_(); return json_({ fout: 'Geen toegang', code: 'toegang' }); }
     return json_(alles_());
   }
   catch (err) { return json_({ fout: String(err) }); }
 }
 
 const TYPES_ = ['schade', 'reparatie', 'controle', 'klus', 'verplaatsing'];
-const BEHEER_TYPES_ = ['klus', 'verplaatsing'];   // alleen met beheercode
+const KLUS_TYPES_ = ['klus', 'verplaatsing'];   // alleen met kluscode (of beheercode)
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -204,9 +226,11 @@ function doPost(e) {
     else return json_({ ok: false, fout: 'Onbekende actie' });
     if (!lijst.length) return json_({ ok: true });
     if (lijst.length > 300) return json_({ ok: false, fout: 'Te veel meldingen tegelijk' });
-    if (lijst.some(m => BEHEER_TYPES_.indexOf(m.type) >= 0) && niveau_(body.code) < 2) {
+    const n = niveau_(body.code);
+    if (n < 1) { foutPoging_(); return json_({ ok: false, fout: 'Geen toegang: vul je toegangscode opnieuw in', code: 'toegang' }); }
+    if (lijst.some(m => KLUS_TYPES_.indexOf(m.type) >= 0) && n < 3) {
       foutPoging_();
-      return json_({ ok: false, fout: 'Geen toegang: de beheercode klopt niet', code: 'toegang' });
+      return json_({ ok: false, fout: 'Geen toegang: hiervoor is de kluscode nodig', code: 'toegang' });
     }
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const boten = rijen_('Boten');
