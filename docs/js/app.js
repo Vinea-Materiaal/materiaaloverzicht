@@ -16,6 +16,27 @@
   let memUser = null;
   function setUser(u) { memUser = u; try { localStorage.setItem('vm_user', JSON.stringify(u)); } catch (e) { } }
 
+  // ---------- toegang kluscommissie en beheer ----------
+  // Eenvoudige drempel: een gedeelde code, onthouden op dit apparaat.
+  function niveau() { let h = ''; try { h = localStorage.getItem('vm_beheer') || ''; } catch (e) { } return h === APP_CONFIG.BEHEER_HASH ? 2 : h === APP_CONFIG.KADER_HASH ? 1 : 0; }
+  const beheer = () => niveau() >= 2, kader = () => niveau() >= 1;
+  async function sha(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); }
+  function scrCode(q) {
+    const terug = q.get('terug') || '#/klussen';
+    app.innerHTML = header('Toegang', 'Kluscommissie en beheer', '#/') + `<main><form class="form">
+      <p>Het overzicht is voor kaderleden (hoofdinstructeur, zeilcoach, kluscommissie). De klussenlijst en het beheer zijn voor de kluscommissie en de beheerders. Vul je toegangscode in. Je telefoon onthoudt hem.</p>
+      <label class="fld">Toegangscode<input name="code" type="password" autocomplete="off" required></label>
+      <div class="err hidden"></div><button class="btn" type="submit">Openen</button>
+      <p class="meta">Schade of een reparatie melden kan iedereen, zonder code, via de pagina van de boot.</p></form></main>` + nav('');
+    $('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const h = await sha(new FormData(e.target).get('code').trim());
+      if (h !== APP_CONFIG.BEHEER_HASH && h !== APP_CONFIG.KADER_HASH) { const er = $('.err'); er.textContent = 'Deze code klopt niet.'; er.classList.remove('hidden'); return; }
+      try { localStorage.setItem('vm_beheer', h); } catch (err) { }
+      location.hash = terug;
+    });
+  }
+
   // ---------- tijd en weken ----------
   const DAGEN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
   const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
@@ -79,12 +100,12 @@
   }
   function demoBanner() {
     if (Api.LIVE) return D && D.offline ? '<div class="banner warn">Geen verbinding. Je ziet de laatst opgehaalde gegevens. Nieuwe meldingen worden verstuurd zodra je weer bereik hebt.</div>' : '';
-    return '<div class="banner">Demo: voorbeeldgegevens met verzonnen namen. Jouw meldingen worden alleen op dit apparaat bewaard. <a href="#/beheer">Demo herstellen</a></div>';
+    return '<div class="banner">Demo: voorbeeldgegevens met verzonnen namen. Jouw meldingen worden alleen op dit apparaat bewaard.' + (beheer() ? ' <a href="#/beheer">Demo herstellen</a>' : '') + '</div>';
   }
   function nav(active) {
     const l = D.locaties[0] ? D.locaties[0].id : '';
     const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
-    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over')}${it('#/klussen', '<b>🔧</b>Klussen', 'klus')}${it('#/beheer', '<b>⚙</b>Beheer', 'beheer')}</nav>`;
+    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
   }
   function gebrekKaart(g, opts) {
     opts = opts || {};
@@ -117,14 +138,15 @@
     const perType = {};
     D.boten.filter(actief).forEach(b => (perType[b.type] = perType[b.type] || []).push(b));
     const kiezen = Object.keys(perType).map(t => `<div class="tgroup"><div class="tl">${esc(t)}</div><div class="chips">${perType[t].map(b => {
-      const s = status(b.id).s; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
+      const s = kader() ? status(b.id).s : 'onbekend'; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
     }).join('')}</div></div>`).join('');
     app.innerHTML = header(cfgNaam(), 'Vinea Zeilscholen') + demoBanner() + `<main>
       <section class="hero"><h1>Hoi${u ? ' ' + esc(u.naam) : ''}!</h1>
       <p>Scan de QR-code op een boot om hem te bekijken of iets te melden. Hieronder kun je ook zelf een boot kiezen.</p>
       <div class="meta">Het is nu: <b>${esc(nuWeek())}</b></div></section>
-      <h2>Locaties</h2>${locs}
-      <h2>Kies een boot</h2><p class="meta">Groen = inzetbaar, rood = niet inzetbaar, grijs = nog onbekend.</p>${kiezen}
+      ${kader() ? '<h2>Locaties</h2>' + locs : ''}
+      <h2>Kies een boot</h2><p class="meta">${kader() ? 'Groen = inzetbaar, rood = niet inzetbaar, grijs = nog onbekend.' : 'Geen QR-code bij de hand? Tik hier op het nummer van de boot.'}</p>${kiezen}
+      ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
     </main>` + nav('start');
   }
   const cfgNaam = () => (window.APP_CONFIG && APP_CONFIG.NAAM) || 'Materiaaloverzicht';
@@ -182,7 +204,7 @@
       return `<div class="ev ${cls}${m._wacht ? ' wacht' : ''}"><b>${esc(t)}</b>${m.beschrijving ? `<div>${esc(m.beschrijving)}</div>` : ''}${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto" data-zoom>` : ''}
         <div class="meta">${wie(m)} · ${dag(m.datum)} ${tijd(m.datum)}${m.inzetbaar ? ' · inzetbaar: ' + m.inzetbaar : ''}${m._wacht ? ' · wordt nog verstuurd' : ''}</div></div>`;
     };
-    app.innerHTML = header(bootNaam(b), locNaam(b.locatie) + ' · ' + b.sectie, '#/locatie/' + b.locatie) + demoBanner() + `<main>
+    app.innerHTML = header(bootNaam(b), locNaam(b.locatie) + ' · ' + b.sectie, kader() ? '#/locatie/' + b.locatie : '#/') + demoBanner() + `<main>
       <section class="status s-${st.s}">${badge(st)}
         <div class="meta">${st.m ? 'Oordeel van ' + wie(st.m) + ' · ' + dag(st.m.datum) + ' · ' + weekLabel(st.m.datum) : 'Er is nog geen melding voor deze boot.'}</div>
         <div class="meta">${gecontroleerd(id) ? '✓ Deze week bekeken' : '○ Deze week nog niet bekeken'}</div></section>
@@ -403,10 +425,13 @@
     const seg = p.split('/').filter(Boolean);
     window.scrollTo(0, 0);
     if (!seg.length) return scrStart();
+    if (seg[0] === 'locatie' && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'locatie') return scrLocatie(seg[1]);
     if (seg[0] === 'boot' && seg[2]) return scrForm(decodeURIComponent(seg[1]), seg[2], q);
     if (seg[0] === 'boot') return scrBoot(decodeURIComponent(seg[1]));
     if (seg[0] === 'ik') return scrIk(q);
+    if (seg[0] === 'toegang') return scrCode(q);
+    if ((seg[0] === 'klussen' || seg[0] === 'beheer') && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'klussen') return scrKlussen(q);
     if (seg[0] === 'beheer') return scrBeheer(q);
     scrStart();
