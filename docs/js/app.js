@@ -391,7 +391,10 @@
       <div class="stickers">${bs.map(b => `<div class="stk"><div class="qr" data-url="${esc(base + '?b=' + encodeURIComponent(b.id))}"></div><b>${esc(bootNaam(b))}</b><small>${esc(locNaam(b.locatie))} · scan om te melden</small></div>`).join('')}</div>
       <section class="noprint">
         <h2>Gegevens</h2>
-        ${Api.LIVE ? `<p>De app is gekoppeld aan de Google Sheet. Boten, onderdelen en weken pas je daar aan.</p>` :
+        ${Api.LIVE ? `<p>De app is gekoppeld aan de Google Sheet. Boten, onderdelen en weken pas je daar aan.</p>
+        <h2>Proefmeldingen voor een test</h2>
+        <p>Zet de voorbeeldmeldingen uit de demo (verzonnen namen) in de sheet, zodat testers een gevulde site zien. Bestaande meldingen blijven staan. Twee keer klikken geeft geen dubbele meldingen. Na de test verberg je ze in de sheet: zet een x in de kolom "verborgen" bij de meldingen waarvan de id begint met "demo-".</p>
+        <button class="btn ghost" id="seed">Proefmeldingen toevoegen</button><p class="meta" id="seedst"></p>` :
         `<p>Dit is de demo. Wil je opnieuw beginnen met de voorbeeldmeldingen?</p><button class="btn ghost" id="reset">Demo herstellen</button>`}
         <p class="meta">${D.boten.length} items · ${D.meldingen.length} meldingen · ${D.weken.length} weken in het rooster</p>
       </section>
@@ -400,6 +403,19 @@
       if (!window.qrcode) { el.textContent = 'QR'; return; }
       const qr = qrcode(0, 'M'); qr.addData(el.dataset.url); qr.make();
       el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+    });
+    const sd = $('#seed'); if (sd) sd.addEventListener('click', async () => {
+      const lijst = (window.DEMO_DATA.meldingen || []).filter(m => !D.meldingen.some(x => x.id === m.id) && D.boten.some(b => b.id === m.bootId));
+      if (!lijst.length) { toast('De proefmeldingen staan er al'); return; }
+      if (!(await vraag('Proefmeldingen toevoegen', '', lijst.length + ' voorbeeldmeldingen worden in de sheet gezet. Dit duurt ongeveer ' + Math.ceil(lijst.length * 1.5 / 60) + ' minuut. Houd deze pagina open.'))) return;
+      sd.disabled = true; const st = $('#seedst'); let ok = 0, wacht = 0;
+      for (const m of lijst) {
+        const r = await Api.addMelding(Object.assign({}, m, { week: weekLabel(m.datum), refs: (m.refs || []).slice() }));
+        if (r.wachtrij) wacht++; else ok++;
+        st.textContent = 'Bezig: ' + (ok + wacht) + ' van ' + lijst.length;
+      }
+      st.textContent = ok + ' proefmeldingen toegevoegd' + (wacht ? ', ' + wacht + ' worden later verstuurd' : '') + '.';
+      await herlaad(); toast('Proefmeldingen toegevoegd');
     });
     const r = $('#reset'); if (r) r.addEventListener('click', async () => { if (!(await vraag('Demo herstellen', '', 'Alle meldingen die je in de demo hebt gemaakt worden gewist.'))) return; Api.resetDemo(); await herlaad(); toast('Demo hersteld'); route(); });
   }
