@@ -45,5 +45,5 @@ Nieuw: de toegangscodes staan in de sheet en worden door het script gecontroleer
 4. Implementeren › Implementaties beheren › potloodje › Versie: Nieuwe versie › Implementeren. De URL blijft hetzelfde.
 5. Pas daarna wordt de nieuwe site gepubliceerd.
 
-Niveaus: 1 instructeur/anders · 2 schipper, zeilcoach · 3 HI, kluscommissie · 4 beheerder.
+Niveaus: 1 instructeur · 2 schipper, zeilcoach · 3 HI, kluscommissie · 4 beheerder.
 Zonder geldige code geeft het script geen gegevens meer terug.

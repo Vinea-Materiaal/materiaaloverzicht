@@ -136,7 +136,7 @@ function instellingen_() {
     for (let i = 1; i < v.length; i++) if (String(v[i][0]).trim() === 'beheercode') sh.getRange(i + 1, 1).setValue('kluscode');
     o = lees();
     const erbij = [];
-    if (!('instructeurscode' in o)) erbij.push(['instructeurscode', '2424', 'Niveau 1 · instructeur (en Anders): site openen, bootcontrole, schade en reparatie melden, materiaal uit/terug']);
+    if (!('instructeurscode' in o)) erbij.push(['instructeurscode', '2424', 'Niveau 1 · instructeur: site openen, bootcontrole, schade en reparatie melden, materiaal uit/terug']);
     if (!('kadercode' in o)) erbij.push(['kadercode', 'Kader2027', 'Niveau 2 · schipper en zeilcoach: daarnaast overzicht per locatie en materiaal tellen/verplaatsen/aanschaf']);
     if (!('kluscode' in o)) erbij.push(['kluscode', 'VineaKlus27', 'Niveau 3 · hoofdinstructeur en kluscommissie: daarnaast klussenlijst en boten verplaatsen']);
     erbij.push(['beheercode', 'VineaBeheer2027', 'Niveau 4 · beheerder: daarnaast Beheer (QR-codes, proefmeldingen)']);

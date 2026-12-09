@@ -6,7 +6,7 @@
   const app = $('#app');
 
   let D = null;           // alle gegevens
-  const ROLLEN = ['Instructeur', 'Schipper', 'Zeilcoach', 'HI', 'Kluscommissie', 'Beheerder', 'Anders'];
+  const ROLLEN = ['Instructeur', 'Schipper', 'Zeilcoach', 'HI', 'Kluscommissie', 'Beheerder'];
   const SOORTEN = { ontbreekt: 'Ontbreekt', kapot: 'Kapot', 'werkt slecht': 'Werkt slecht' };
   const OPLOSSING = { definitief: 'Definitief gerepareerd', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Lukt niet: onderdeel nodig' };
   const STAAT = { open: 'Open', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Onderdeel nodig', gerepareerd: 'Gerepareerd' };
