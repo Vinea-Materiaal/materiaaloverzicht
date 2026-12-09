@@ -5,6 +5,7 @@
  * Het levert de gegevens aan de website en schrijft nieuwe meldingen weg.
  *
  * Eenmalig instellen: zie INSTALLATIE.md
+ * Versie 2 (december 2026): toegangscodes in tabblad Instellingen, verplaatsen van boten, meerdere meldingen tegelijk.
  *  1. Extensies > Apps Script, plak dit bestand in Code.gs en sla op.
  *  2. Kies bovenin de functie "installeer" en klik op Uitvoeren (geef toestemming).
  *  3. Implementeren > Nieuwe implementatie > Web-app,
@@ -44,6 +45,7 @@ function installeer() {
   const s1 = ss.getSheetByName('Sheet1') || ss.getSheetByName('Blad1');
   if (s1 && s1.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(s1);
   fotomap_();
+  instellingen_();
   return 'Klaar';
 }
 
@@ -75,38 +77,92 @@ function alles_() {
 
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
+// ---------- toegangscodes ----------
+// De codes staan in het tabblad "Instellingen" (kolom A = naam, kolom B = waarde).
+// Pas ze daar aan; de site hoeft niet opnieuw. Bestaat het tabblad niet, dan maakt het script het aan.
+function instellingen_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('Instellingen');
+  if (!sh) {
+    sh = ss.insertSheet('Instellingen');
+    sh.getRange(1, 1, 3, 3).setValues([
+      ['naam', 'waarde', 'uitleg'],
+      ['kadercode', 'Kader2027', 'Code voor kaderleden (HI, zeilcoach): overzicht per locatie'],
+      ['beheercode', 'VineaKlus27', 'Code voor kluscommissie en beheer: klussen, verplaatsen, QR-codes']]);
+    sh.setFrozenRows(1); sh.getRange(1, 1, 1, 3).setFontWeight('bold').setBackground('#e6f4f4');
+  }
+  const o = {};
+  sh.getDataRange().getValues().slice(1).forEach(r => { if (r[0]) o[String(r[0]).trim()] = String(r[1]).trim(); });
+  return o;
+}
+function niveau_(code) {
+  const s = instellingen_(); code = String(code || '').trim();
+  if (!code) return 0;
+  if (code === s.beheercode) return 2;
+  if (code === s.kadercode) return 1;
+  return 0;
+}
+// Vertraging na een foute code, tegen raden
+function foutPoging_() { Utilities.sleep(1500); }
+
 function doGet(e) {
-  try { return json_(alles_()); }
+  try {
+    const p = (e && e.parameter) || {};
+    if (p.actie === 'check') {
+      const n = niveau_(p.code);
+      if (!n) foutPoging_();
+      return json_({ niveau: n });
+    }
+    return json_(alles_());
+  }
   catch (err) { return json_({ fout: String(err) }); }
 }
+
+const TYPES_ = ['schade', 'reparatie', 'controle', 'klus', 'verplaatsing'];
+const BEHEER_TYPES_ = ['klus', 'verplaatsing'];   // alleen met beheercode
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
   try {
-    lock.waitLock(20000);
+    lock.waitLock(25000);
     const body = JSON.parse(e.postData.contents);
-    if (body.actie !== 'melding') return json_({ ok: false, fout: 'Onbekende actie' });
-    const m = body.melding || {};
-    const boten = rijen_('Boten');
-    const b = boten.find(x => String(x.id) === String(m.bootId));
-    if (!b) return json_({ ok: false, fout: 'Onbekende boot' });
-    if (['schade', 'reparatie', 'controle', 'klus'].indexOf(m.type) < 0) return json_({ ok: false, fout: 'Onbekend type melding' });
-    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Meldingen');
-    // Dubbel versturen (bijv. na geen bereik) voorkomen
-    const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : [];
-    if (ids.indexOf(String(m.id)) >= 0) return json_({ ok: true, dubbel: true });
-    let foto = '';
-    if (m.foto && String(m.foto).indexOf('data:image') === 0) foto = bewaarFoto_(m.foto, b, m);
-    const t = (s, n) => String(s || '').slice(0, n || 2000);
-    sh.appendRow([t(m.id, 60), new Date(m.datum || Date.now()), t(m.week, 40), t(m.bootId, 60), m.type, t(m.naam, 80), t(m.rol, 40), t(m.soort, 40), t(m.onderdeel, 120),
-      t(m.beschrijving), t(m.inzetbaar, 5), t(m.oplossing, 20), (m.refs || []).join(','), t(m.actie, 20), foto, '']);
-    // Zelf toegevoegd onderdeel bijschrijven, zodat de beheerder het kan controleren
-    if (m.type !== 'klus' && m.onderdeel) {
-      const lijst = rijen_('Onderdelen').filter(r => String(r.type) === String(b.type)).map(r => String(r.onderdeel).toLowerCase());
-      if (lijst.indexOf(String(m.onderdeel).toLowerCase()) < 0)
-        SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Onderdelen').appendRow([b.type, t(m.onderdeel, 120), 'nieuw, toegevoegd door ' + t(m.naam, 80)]);
+    let lijst;
+    if (body.actie === 'melding') lijst = [body.melding || {}];
+    else if (body.actie === 'meldingen') lijst = body.meldingen || [];
+    else return json_({ ok: false, fout: 'Onbekende actie' });
+    if (!lijst.length) return json_({ ok: true });
+    if (lijst.length > 300) return json_({ ok: false, fout: 'Te veel meldingen tegelijk' });
+    if (lijst.some(m => BEHEER_TYPES_.indexOf(m.type) >= 0) && niveau_(body.code) < 2) {
+      foutPoging_();
+      return json_({ ok: false, fout: 'Geen toegang: de beheercode klopt niet', code: 'toegang' });
     }
-    return json_({ ok: true });
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const boten = rijen_('Boten');
+    const locaties = rijen_('Locaties').map(r => String(r.id));
+    const sh = ss.getSheetByName('Meldingen');
+    const ids = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : [];
+    const t = (s, n) => String(s || '').slice(0, n || 2000);
+    const rijen = [];
+    for (const m of lijst) {
+      const b = boten.find(x => String(x.id) === String(m.bootId));
+      if (!b) return json_({ ok: false, fout: 'Onbekende boot: ' + t(m.bootId, 60) });
+      if (TYPES_.indexOf(m.type) < 0) return json_({ ok: false, fout: 'Onbekend type melding' });
+      if (m.type === 'verplaatsing' && locaties.indexOf(String(m.actie)) < 0) return json_({ ok: false, fout: 'Onbekende locatie' });
+      if (ids.indexOf(String(m.id)) >= 0) continue;   // al opgeslagen (bijv. opnieuw verstuurd)
+      ids.push(String(m.id));
+      let foto = '';
+      if (m.foto && String(m.foto).indexOf('data:image') === 0) foto = bewaarFoto_(m.foto, b, m);
+      rijen.push([t(m.id, 60), new Date(m.datum || Date.now()), t(m.week, 40), t(m.bootId, 60), m.type, t(m.naam, 80), t(m.rol, 60), t(m.soort, 40), t(m.onderdeel, 120),
+        t(m.beschrijving), t(m.inzetbaar, 5), t(m.oplossing, 20), (m.refs || []).join(','), t(m.actie, 20), foto, '']);
+      // Zelf toegevoegd onderdeel bijschrijven, zodat de beheerder het kan controleren
+      if ((m.type === 'schade' || m.type === 'reparatie') && m.onderdeel) {
+        const ol = rijen_('Onderdelen').filter(r => String(r.type) === String(b.type)).map(r => String(r.onderdeel).toLowerCase());
+        if (ol.indexOf(String(m.onderdeel).toLowerCase()) < 0)
+          ss.getSheetByName('Onderdelen').appendRow([b.type, t(m.onderdeel, 120), 'nieuw, toegevoegd door ' + t(m.naam, 80)]);
+      }
+    }
+    if (rijen.length) sh.getRange(sh.getLastRow() + 1, 1, rijen.length, rijen[0].length).setValues(rijen);
+    return json_({ ok: true, opgeslagen: rijen.length });
   } catch (err) {
     return json_({ ok: false, fout: String(err) });
   } finally {

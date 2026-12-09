@@ -19,7 +19,16 @@
 
   // ---------- toegang kluscommissie en beheer ----------
   // Eenvoudige drempel: een gedeelde code, onthouden op dit apparaat.
-  function niveau() { let h = ''; try { h = localStorage.getItem('vm_beheer') || ''; } catch (e) { } return h === APP_CONFIG.BEHEER_HASH ? 2 : h === APP_CONFIG.KADER_HASH ? 1 : 0; }
+  // Toegang: { code, niveau } op dit apparaat. Het script controleert de code (en bij klussen/verplaatsen opnieuw).
+  function toegang() { try { return JSON.parse(localStorage.getItem('vm_toegang')) || null; } catch (e) { return null; } }
+  function niveau() {
+    const t = toegang(); if (t) return t.niveau || 0;
+    let h = ''; try { h = localStorage.getItem('vm_beheer') || ''; } catch (e) { }   // oude manier (alleen demo)
+    if (Api.LIVE) return 0;
+    return h === APP_CONFIG.BEHEER_HASH ? 2 : h === APP_CONFIG.KADER_HASH ? 1 : 0;
+  }
+  const code = () => (toegang() || {}).code || '';
+  function geenToegang() { try { localStorage.removeItem('vm_toegang'); } catch (e) { } toast('De toegangscode klopt niet meer. Vul hem opnieuw in.'); location.hash = '#/toegang?terug=' + encodeURIComponent(location.hash); }
   const beheer = () => niveau() >= 2, kader = () => niveau() >= 1;
   async function sha(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); }
   function scrCode(q) {
@@ -31,10 +40,14 @@
       <p class="meta">Schade of een reparatie melden kan iedereen, zonder code, via de pagina van de boot.</p></form></main>` + nav('');
     $('form').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const h = await sha(new FormData(e.target).get('code').trim());
-      if (h !== APP_CONFIG.BEHEER_HASH && h !== APP_CONFIG.KADER_HASH) { const er = $('.err'); er.textContent = 'Deze code klopt niet.'; er.classList.remove('hidden'); return; }
-      try { localStorage.setItem('vm_beheer', h); } catch (err) { }
-      location.hash = terug;
+      const c = new FormData(e.target).get('code').trim(), er = $('.err'), bt = $('button[type=submit]', e.target);
+      bt.disabled = true; bt.textContent = 'Controleren…';
+      let n = null;
+      try { n = await Api.check(c); } catch (err) { er.textContent = 'Geen verbinding. Probeer het opnieuw.'; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; return; }
+      if (n === null) { const h = await sha(c); n = h === APP_CONFIG.BEHEER_HASH ? 2 : h === APP_CONFIG.KADER_HASH ? 1 : 0; }
+      if (!n) { er.textContent = 'Deze code klopt niet.'; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; return; }
+      try { localStorage.setItem('vm_toegang', JSON.stringify({ code: c, niveau: n })); localStorage.removeItem('vm_beheer'); } catch (err) { }
+      location.hash = n >= 2 || !/klussen|beheer|verplaats/.test(terug) ? terug : '#/';
     });
   }
 
@@ -96,7 +109,7 @@
     const m = ms[ms.length - 1];
     return { s: m.inzetbaar === 'ja' ? 'ja' : 'nee', m };
   }
-  const gecontroleerd = (id) => meldingenVan(id).some(m => m.type !== 'klus' && wk(m) === nuWeek());
+  const gecontroleerd = (id) => meldingenVan(id).some(m => ['schade', 'reparatie', 'controle'].includes(m.type) && wk(m) === nuWeek());
 
   // ---------- weergave-hulpjes ----------
   function badge(st) {
@@ -228,6 +241,7 @@
       if (m.type === 'schade') { t = (SOORTEN[m.soort] || 'Schade') + ' · ' + m.onderdeel; cls = 'dmg'; }
       else if (m.type === 'reparatie') { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (OPLOSSING[m.oplossing] || 'Reparatie') + ' · ' + (r.join(', ') || m.onderdeel || 'los'); cls = m.oplossing === 'definitief' ? 'fix' : 'tmp'; }
       else if (m.type === 'controle') { t = 'Controle: alles in orde'; cls = 'ok'; }
+      else if (m.type === 'verplaatsing') { t = 'Verplaatst van ' + locNaam(m.soort) + ' naar ' + locNaam(m.actie); cls = 'verpl'; }
       else { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = ({ besteld: 'Onderdeel besteld', opgepakt: 'Klus opgepakt', teruggegeven: 'Klus teruggegeven' }[m.actie] || 'Klus') + ' · ' + r.join(', '); cls = 'klus'; }
       return `<div class="ev ${cls}${m._wacht ? ' wacht' : ''}"><b>${esc(t)}</b>${m.beschrijving ? `<div>${esc(m.beschrijving)}</div>` : ''}${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto" data-zoom>` : ''}
         <div class="meta">${wie(m)} · ${wk(m) !== weekLabel(m.datum) ? 'ingevoerd ' : ''}${dag(m.datum)} ${tijd(m.datum)}${m.inzetbaar ? ' · inzetbaar: ' + m.inzetbaar : ''}${m._wacht ? ' · wordt nog verstuurd' : ''}</div></div>`;
@@ -240,6 +254,7 @@
         <a class="btn" href="#/boot/${esc(id)}/schade">+ Schademelding</a>
         <a class="btn dark" href="#/boot/${esc(id)}/reparatie">✓ Reparatiemelding</a>
         <a class="btn ghost" href="#/boot/${esc(id)}/controle">Gecontroleerd: alles in orde</a>
+        ${beheer() ? `<a class="btn ghost" href="#/verplaatsen?boot=${encodeURIComponent(id)}">⇄ Verplaatsen naar andere locatie</a>` : ''}
       </div>
       <h2>Open meldingen <small>${og.length}</small></h2>
       ${og.length ? og.map(g => gebrekKaart(g)).join('') : '<p class="leeg">Geen openstaande meldingen.</p>'}
@@ -372,7 +387,7 @@
         <p class="meta">"Andere gebruiker" wist alleen naam en rollen. "Uitloggen" wist ook de toegangscode op deze telefoon. Meldingen blijven altijd bewaard.</p></div>` : ''}
     </main>`;
     const ws = $('#wissel'); if (ws) ws.addEventListener('click', () => { clearUser(); toast('Vul de nieuwe gebruiker in'); scrIk(q); });
-    const ul = $('#uitlog'); if (ul) ul.addEventListener('click', () => { clearUser(); try { localStorage.removeItem('vm_beheer'); } catch (e) { } toast('Je bent uitgelogd'); location.hash = '#/'; });
+    const ul = $('#uitlog'); if (ul) ul.addEventListener('click', () => { clearUser(); try { localStorage.removeItem('vm_beheer'); localStorage.removeItem('vm_toegang'); } catch (e) { } toast('Je bent uitgelogd'); location.hash = '#/'; });
     $('form').addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim(), rol = fd.getAll('rol').join(', ');
@@ -421,9 +436,49 @@
       if (notitie === null) return;
       bt.disabled = true;
       const uu = user();
-      await Api.addMelding({ bootId: bt.dataset.boot, week: nuWeek(), type: 'klus', actie, refs: [bt.dataset.ref], naam: uu.naam, rol: uu.rol, beschrijving: notitie.trim(), inzetbaar: '', soort: '', onderdeel: '', oplossing: '', foto: '' });
+      const res = await Api.addMelding({ bootId: bt.dataset.boot, week: nuWeek(), type: 'klus', actie, refs: [bt.dataset.ref], naam: uu.naam, rol: uu.rol, beschrijving: notitie.trim(), inzetbaar: '', soort: '', onderdeel: '', oplossing: '', foto: '' }, code());
+      if (!res.ok) { if (res.code === 'toegang') return geenToegang(); toast(res.fout || 'Opslaan mislukt'); bt.disabled = false; return; }
       await herlaad(); toast({ besteld: 'Gemarkeerd als besteld', opgepakt: 'Klus staat op jouw naam', teruggegeven: 'Klus teruggegeven' }[actie]); route();
     }));
+  }
+
+  function scrVerplaatsen(q) {
+    if (!eisGebruiker()) return;
+    const eenBoot = q.get('boot') ? boot(q.get('boot')) : null;
+    const van = eenBoot ? eenBoot.locatie : (q.get('van') || gekozenLoc() || D.locaties[0].id);
+    const bs = eenBoot ? [eenBoot] : D.boten.filter(b => actief(b) && b.locatie === van);
+    const types = {}; bs.forEach(b => (types[b.type] = types[b.type] || []).push(b));
+    app.innerHTML = header('Boten verplaatsen', eenBoot ? bootNaam(eenBoot) : 'Vanaf ' + locNaam(van), eenBoot ? '#/boot/' + eenBoot.id : '#/beheer') + `<main><form class="form">
+      ${eenBoot ? `<p>Deze boot ligt nu op <b>${esc(locNaam(van))}</b>.</p>` : `<p>Kies de locatie waar de boten nu liggen, vink aan welke boten verhuizen en kies waar ze heen gaan. De QR-stickers blijven gewoon geldig.</p>
+      <fieldset><legend>Van</legend>${locKeuze(van, l => '#/verplaatsen?van=' + l)}</fieldset>
+      <fieldset><legend>Welke boten? <small class="meta" style="font-weight:400">(${bs.length} op deze locatie)</small></legend>
+        <label class="opt"><input type="checkbox" id="alles"><span><b>Alles van ${esc(locNaam(van))}</b></span></label>
+        ${Object.keys(types).sort(typeVolgorde).map(t => `<div class="vgroep"><label class="opt vt"><input type="checkbox" class="typecb" data-type="${esc(t)}"><span><b>${esc(t)}</b> <small>(${types[t].length})</small></span></label>
+          <div class="chips pad">${types[t].map(b => `<label class="vchip"><input type="checkbox" name="boot" value="${esc(b.id)}" data-type="${esc(t)}"><span>${esc(b.nummer)}</span></label>`).join('')}</div></div>`).join('') || '<p class="leeg">Geen boten op deze locatie.</p>'}
+      </fieldset>`}
+      ${eenBoot ? `<input type="hidden" name="boot" value="${esc(eenBoot.id)}">` : ''}
+      <fieldset><legend>Naar</legend><div class="seg col">${D.locaties.filter(l => l.id !== van).map((l, i) => `<label><input type="radio" name="naar" value="${l.id}" ${i === 0 ? 'checked' : ''}><span>${esc(l.naam)}</span></label>`).join('')}</div></fieldset>
+      <label class="fld">Week<select name="week">${weekOpties().map(w => `<option ${w === nuWeek() ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select></label>
+      <label class="fld">Opmerking (optioneel)<input name="beschrijving" placeholder="Bijvoorbeeld: winterstalling, of extra boten voor een drukke week"></label>
+      <div class="err hidden"></div>
+      <button class="btn" type="submit">Verplaatsen</button></form></main>` + nav('beheer');
+    const f = $('form'), alles = $('#alles');
+    if (alles) alles.addEventListener('change', () => $$('input[name=boot], .typecb', f).forEach(c => c.checked = alles.checked));
+    $$('.typecb', f).forEach(tc => tc.addEventListener('change', () => $$(`input[name=boot][data-type="${CSS.escape(tc.dataset.type)}"]`, f).forEach(c => c.checked = tc.checked)));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), ids = fd.getAll('boot'), naar = fd.get('naar'), err = $('.err', f), u = user();
+      if (!ids.length) { err.textContent = 'Vink minstens één boot aan.'; err.classList.remove('hidden'); return; }
+      if (!naar) { err.textContent = 'Kies waar de boten heen gaan.'; err.classList.remove('hidden'); return; }
+      if (ids.length > 1 && !(await vraag('Boten verplaatsen', '', ids.length + ' boten gaan van ' + locNaam(van) + ' naar ' + locNaam(naar) + '.'))) return;
+      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Bezig…';
+      const lijst = ids.map(id => ({ bootId: id, week: fd.get('week') || nuWeek(), type: 'verplaatsing', soort: van, actie: naar, naam: u.naam, rol: u.rol, beschrijving: (fd.get('beschrijving') || '').trim(), inzetbaar: '', onderdeel: '', oplossing: '', refs: [], foto: '' }));
+      const r = await Api.addMeldingen(lijst, code());
+      if (!r.ok) { if (r.code === 'toegang') return geenToegang(); err.textContent = r.fout || 'Verplaatsen is mislukt.'; err.classList.remove('hidden'); btn.disabled = false; btn.textContent = 'Verplaatsen'; return; }
+      await herlaad(); kiesLoc(naar);
+      toast(ids.length === 1 ? 'Verplaatst naar ' + locNaam(naar) : ids.length + ' boten verplaatst naar ' + locNaam(naar));
+      location.hash = ids.length === 1 ? '#/boot/' + ids[0] : '#/';
+    });
   }
 
   function scrBeheer(q) {
@@ -433,6 +488,9 @@
     const types = [...new Set(D.boten.filter(b => b.locatie === loc).map(b => b.type))];
     app.innerHTML = header('Beheer', 'QR-codes en instellingen') + demoBanner() + `<main class="beheer">
       <section class="noprint">
+        <h2>Boten verplaatsen</h2>
+        <p>Verhuis een of meer boten naar een andere locatie, bijvoorbeeld naar de winterstalling of naar De Steven voor een drukke week.</p>
+        <a class="btn" href="#/verplaatsen?van=${loc}">⇄ Boten verplaatsen</a>
         <h2>QR-stickers printen</h2>
         <p>Elke QR-code verwijst naar <span class="mono">${esc(base)}?b=…</span> met het nummer van de boot. Een nieuwe boot voeg je toe in de Google Sheet (tabblad "Boten"). Daarna staat hij hier en kun je zijn sticker printen.</p>
         <div class="filters">${D.locaties.map(l => `<a class="fchip ${loc === l.id ? 'on' : ''}" href="#/beheer?loc=${l.id}">${esc(l.naam)}</a>`).join('')}</div>
@@ -484,7 +542,13 @@
     });
   }
   function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
-  async function herlaad() { D = await Api.getAll(); }
+  async function herlaad() {
+    D = await Api.getAll();
+    // Huidige locatie = laatste verplaatsing; anders de locatie uit de sheet. Het boot-ID (en de QR-code) blijft altijd hetzelfde.
+    const laatste = {};
+    D.meldingen.filter(m => m.type === 'verplaatsing').sort((a, b) => a.datum < b.datum ? -1 : 1).forEach(m => laatste[m.bootId] = m);
+    D.boten.forEach(b => { b.thuis = b.thuis || b.locatie; const v = laatste[b.id]; b.locatie = v && D.locaties.some(l => l.id === v.actie) ? v.actie : b.thuis; });
+  }
 
   function route() {
     const h = location.hash.slice(1) || '/';
@@ -499,6 +563,8 @@
     if (seg[0] === 'ik') return scrIk(q);
     if (seg[0] === 'toegang') return scrCode(q);
     if ((seg[0] === 'klussen' || seg[0] === 'beheer') && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
+    if (seg[0] === 'verplaatsen' && !beheer()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
+    if (seg[0] === 'verplaatsen') return scrVerplaatsen(q);
     if (seg[0] === 'klussen') return scrKlussen(q);
     if (seg[0] === 'beheer') return scrBeheer(q);
     scrStart();

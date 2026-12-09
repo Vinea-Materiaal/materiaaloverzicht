@@ -116,3 +116,9 @@ input[type=file] { padding: 10px; }
 .lockeuze a { flex: 1; text-align: center; padding: 10px 6px; border-radius: 9px; text-decoration: none; color: var(--ink); font-weight: 600; font-size: 15px; }
 .lockeuze a.on { background: var(--t); color: #fff; }
 main > .lockeuze { margin-bottom: 14px; }
+.ev.verpl { border-color: #8a5cc2; }
+.vgroep { margin-bottom: 6px; }
+.opt.vt { margin-bottom: 0; background: var(--t2); }
+.vchip input { position: absolute; opacity: 0; width: 0; }
+.vchip span { display: inline-block; min-width: 46px; text-align: center; padding: 8px 10px; border-radius: 9px; border: 1.5px solid #b8c8ca; background: #fff; font-weight: 700; font-size: 14px; cursor: pointer; }
+.vchip input:checked + span { background: var(--t); border-color: var(--t); color: #fff; }
