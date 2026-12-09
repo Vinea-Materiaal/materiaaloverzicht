@@ -116,8 +116,14 @@
     if (Api.LIVE) return D && D.offline ? '<div class="banner warn">Geen verbinding. Je ziet de laatst opgehaalde gegevens. Nieuwe meldingen worden verstuurd zodra je weer bereik hebt.</div>' : '';
     return '<div class="banner">Demo: voorbeeldgegevens met verzonnen namen. Jouw meldingen worden alleen op dit apparaat bewaard.' + (beheer() ? ' <a href="#/beheer">Demo herstellen</a>' : '') + '</div>';
   }
+  const typeVolgorde = (a, b) => (/motor|surf/i.test(a) - /motor|surf/i.test(b));
+  function gekozenLoc() { let l = ''; try { l = localStorage.getItem('vm_loc') || ''; } catch (e) { } return D.locaties.some(x => x.id === l) ? l : ''; }
+  function kiesLoc(l) { try { localStorage.setItem('vm_loc', l); } catch (e) { } }
+  function locKeuze(actief, href) {
+    return `<div class="lockeuze">${D.locaties.map(l => `<a class="${actief === l.id ? 'on' : ''}" href="${href(l.id)}" data-loc="${l.id}">${esc(l.naam)}</a>`).join('')}</div>`;
+  }
   function nav(active) {
-    const l = D.locaties[0] ? D.locaties[0].id : '';
+    const l = gekozenLoc() || (D.locaties[0] ? D.locaties[0].id : '');
     const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
     return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
   }
@@ -150,28 +156,32 @@
       return `<a class="loc" href="#/locatie/${l.id}"><div><b>${esc(l.naam)}</b><div class="meta">${bs.length} items in de vloot</div></div>
         <div class="nums"><span class="n ok">${ja}</span><span class="n nee">${nee}</span></div></a>`;
     }).join('');
+    const loc = D.locaties.length === 1 ? D.locaties[0].id : gekozenLoc();
     const perType = {};
-    D.boten.filter(actief).forEach(b => (perType[b.type] = perType[b.type] || []).push(b));
-    const kiezen = Object.keys(perType).map(t => `<div class="tgroup"><div class="tl">${esc(t)}</div><div class="chips">${perType[t].map(b => {
+    D.boten.filter(b => actief(b) && b.locatie === loc).forEach(b => (perType[b.type] = perType[b.type] || []).push(b));
+    const kiezen = Object.keys(perType).sort(typeVolgorde).map(t => `<div class="tgroup"><div class="tl">${esc(t)}</div><div class="chips">${perType[t].map(b => {
       const s = status(b.id).s; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
     }).join('')}</div></div>`).join('');
     app.innerHTML = header(cfgNaam(), 'Vinea Zeilscholen') + demoBanner() + `<main>
       <section class="hero"><h1>Hoi${u ? ' ' + esc(u.naam) : ''}!</h1>
       <p>Scan de QR-code op een boot om hem te bekijken of iets te melden. Hieronder kun je ook zelf een boot kiezen.</p>
       <div class="meta">Het is nu: <b>${esc(nuWeek())}</b></div></section>
-      ${kader() ? '<h2>Locaties</h2>' + locs : ''}
-      <h2>Kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}
+      ${D.locaties.length > 1 ? `<h2>Locatie</h2>${locKeuze(loc, l => '#/?loc=' + l)}` : ''}
+      ${!loc ? '<p class="leeg">Kies hierboven je locatie. Je telefoon onthoudt de keuze.</p>' : `
+      ${kader() ? `<a class="loc" href="#/locatie/${loc}" style="margin-top:12px"><div><b>Overzicht ${esc(locNaam(loc))}</b><div class="meta">Aantallen per type, bestellijst en wat er nog bekeken moet worden</div></div><div class="nums">${(() => { const bs = D.boten.filter(b => b.locatie === loc && actief(b)); return `<span class="n ok">${bs.filter(b => status(b.id).s === 'ja').length}</span><span class="n nee">${bs.filter(b => status(b.id).s === 'nee').length}</span>`; })()}</div></a>` : ''}
+      <h2>Kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}`}
       ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
     </main>` + nav('start');
   }
   const cfgNaam = () => (window.APP_CONFIG && APP_CONFIG.NAAM) || 'Materiaaloverzicht';
 
   function scrLocatie(lid) {
+    kiesLoc(lid);
     const bs = D.boten.filter(b => b.locatie === lid && actief(b));
     const types = {};
     bs.forEach(b => (types[b.type] = types[b.type] || []).push(b));
     let tot = { n: 0, ja: 0, nee: 0, onb: 0, nc: 0 };
-    const rows = Object.keys(types).map(t => {
+    const rows = Object.keys(types).sort(typeVolgorde).map(t => {
       const L = types[t]; const c = { n: L.length, ja: 0, nee: 0, onb: 0, nc: 0 };
       L.forEach(b => { const s = status(b.id).s; c[s === 'ja' ? 'ja' : s === 'nee' ? 'nee' : 'onb']++; if (!gecontroleerd(b.id)) c.nc++; });
       Object.keys(tot).forEach(k => tot[k] += c[k === 'n' ? 'n' : k]);
@@ -187,6 +197,7 @@
     const cnt = (t) => dezeWeek.filter(m => m.type === t).length;
     const regel = (g) => { const b = boot(g.m.bootId); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${esc(g.m.onderdeel)}<span class="meta"> · sinds ${esc(wk(g.m))}${g.klus.besteld ? ' · besteld' : ''}</span></a>`; };
     app.innerHTML = header('Overzicht ' + locNaam(lid), nwk) + demoBanner() + `<main>
+      ${D.locaties.length > 1 ? locKeuze(lid, l => '#/locatie/' + l) : ''}
       <div class="stats"><div><b>${tot.ja}</b><span>inzetbaar</span></div><div><b class="r">${tot.nee}</b><span>niet inzetbaar</span></div><div><b>${tot.n - tot.nc}/${tot.n}</b><span>deze week gecontroleerd</span></div></div>
       <h2>Per boottype</h2>
       <div class="ttable"><div class="thead"><span class="tn">Type</span><span class="tc">Totaal</span><span class="tc">Inzetbaar</span><span class="tc">Niet</span><span class="tc">Nog niet gecontroleerd</span></div>${rows}</div>
@@ -205,6 +216,7 @@
   function scrBoot(id) {
     const b = boot(id);
     if (!b) { app.innerHTML = header('Niet gevonden', '', '#/') + `<main><p>Deze QR-code hoort niet bij een bekende boot (${esc(id)}).</p></main>`; return; }
+    kiesLoc(b.locatie);
     const st = status(id), og = openGebreken(id);
     const ms = meldingenVan(id).slice().reverse();
     const perWeek = [];
@@ -479,7 +491,7 @@
     const [p, qs] = h.split('?'); const q = new URLSearchParams(qs || '');
     const seg = p.split('/').filter(Boolean);
     window.scrollTo(0, 0);
-    if (!seg.length) return scrStart();
+    if (!seg.length) { if (q.get('loc')) kiesLoc(q.get('loc')); return scrStart(); }
     if (seg[0] === 'locatie' && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
     if (seg[0] === 'locatie') return scrLocatie(seg[1]);
     if (seg[0] === 'boot' && seg[2]) return scrForm(decodeURIComponent(seg[1]), seg[2], q);

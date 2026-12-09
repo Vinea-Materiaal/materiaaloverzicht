@@ -112,3 +112,7 @@ input[type=file] { padding: 10px; }
 .sq { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 .sq.s-ja { background: var(--g2); border: 2px solid var(--g); } .sq.s-nee { background: var(--r2); border: 2px solid var(--r); } .sq.s-onbekend { background: #eceff0; border: 2px solid #9aa8ae; }
 .ingelogd { background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--t); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
+.lockeuze { display: flex; gap: 6px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.lockeuze a { flex: 1; text-align: center; padding: 10px 6px; border-radius: 9px; text-decoration: none; color: var(--ink); font-weight: 600; font-size: 15px; }
+.lockeuze a.on { background: var(--t); color: #fff; }
+main > .lockeuze { margin-bottom: 14px; }
