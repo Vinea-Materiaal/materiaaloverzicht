@@ -111,3 +111,4 @@ input[type=file] { padding: 10px; }
 .legenda span { display: inline-flex; align-items: center; gap: 6px; }
 .sq { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
 .sq.s-ja { background: var(--g2); border: 2px solid var(--g); } .sq.s-nee { background: var(--r2); border: 2px solid var(--r); } .sq.s-onbekend { background: #eceff0; border: 2px solid #9aa8ae; }
+.ingelogd { background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--t); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }

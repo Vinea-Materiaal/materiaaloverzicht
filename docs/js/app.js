@@ -14,6 +14,7 @@
   // ---------- gebruiker ----------
   function user() { try { return JSON.parse(localStorage.getItem('vm_user')) || memUser; } catch (e) { return memUser; } }
   let memUser = null;
+  function clearUser() { memUser = null; try { localStorage.removeItem('vm_user'); } catch (e) { } }
   function setUser(u) { memUser = u; try { localStorage.setItem('vm_user', JSON.stringify(u)); } catch (e) { } }
 
   // ---------- toegang kluscommissie en beheer ----------
@@ -343,13 +344,23 @@
   function scrIk(q) {
     const u = user() || { naam: '', rol: '' };
     const terug = q.get('terug') || '#/';
-    app.innerHTML = header('Wie ben je?', '', user() ? terug : '') + `<main><form class="form">
+    const niv = ['geen code (instructeur)', 'kader: overzicht', 'kluscommissie en beheer'][niveau()];
+    app.innerHTML = header('Wie ben je?', '', user() ? terug : '') + `<main>
+      ${user() ? `<div class="ingelogd">Ingelogd als <b>${esc(u.naam)}</b> (${esc(u.rol)})<br><span class="meta">Toegang: ${niv}</span></div>` : (niveau() ? `<div class="ingelogd"><span class="meta">Toegang op deze telefoon: ${niv}</span></div>` : '')}
+      <form class="form">
       <p>Vul één keer je naam en rol in. Je telefoon onthoudt dit, en het komt bij elke melding te staan zodat anderen weten wie ze kunnen bellen.</p>
       <label class="fld">Naam<input name="naam" value="${esc(u.naam)}" required autocomplete="given-name" placeholder="Voornaam en eventueel achternaam"></label>
       <fieldset><legend>Rol <small class="meta" style="font-weight:400">(meerdere mogelijk)</small></legend><div class="seg wrap">${ROLLEN.map(r => `<label><input type="checkbox" name="rol" value="${r}" ${(u.rol || '').split(', ').includes(r) ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></fieldset>
       <div class="meta">Week: <b>${esc(nuWeek())}</b> (gaat automatisch)</div>
       <div class="err hidden"></div>
-      <button class="btn" type="submit">Verder</button></form></main>`;
+      <button class="btn" type="submit">Verder</button></form>
+      ${user() || niveau() ? `<div class="actions" style="margin-top:22px">
+        ${user() ? '<button class="btn ghost" id="wissel">Andere gebruiker</button>' : ''}
+        <button class="btn ghost" id="uitlog" style="color:var(--r);border-color:var(--r)">Uitloggen</button>
+        <p class="meta">"Andere gebruiker" wist alleen naam en rollen. "Uitloggen" wist ook de toegangscode op deze telefoon. Meldingen blijven altijd bewaard.</p></div>` : ''}
+    </main>`;
+    const ws = $('#wissel'); if (ws) ws.addEventListener('click', () => { clearUser(); toast('Vul de nieuwe gebruiker in'); scrIk(q); });
+    const ul = $('#uitlog'); if (ul) ul.addEventListener('click', () => { clearUser(); try { localStorage.removeItem('vm_beheer'); } catch (e) { } toast('Je bent uitgelogd'); location.hash = '#/'; });
     $('form').addEventListener('submit', (e) => {
       e.preventDefault();
       const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim(), rol = fd.getAll('rol').join(', ');
