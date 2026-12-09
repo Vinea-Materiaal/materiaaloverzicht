@@ -171,7 +171,7 @@
     return `<header class="top"><div class="top-in">
       ${back ? `<a class="back" href="${back}" aria-label="Terug">‹</a>` : `<a class="logo" href="#/" aria-label="Start"><img src="img/vinea-logo-wit.svg" alt="Vinea"></a>`}
       <div class="tt"><div class="t1">${esc(title)}</div>${sub ? `<div class="t2">${esc(sub)}</div>` : ''}</div>
-      <a class="who" href="#/ik">${u ? esc(u.naam) : 'Wie ben je?'}</a></div></header>`;
+      ${location.hash.indexOf('#/ik') === 0 ? '' : `<a class="who" href="#/ik">${u ? esc(u.naam) : 'Wie ben je?'}</a>`}</div></header>`;
   }
   function demoBanner() {
     if (Api.LIVE) return D && D.offline ? '<div class="banner warn">Geen verbinding. Je ziet de laatst opgehaalde gegevens. Nieuwe meldingen worden verstuurd zodra je weer bereik hebt.</div>' : '';
