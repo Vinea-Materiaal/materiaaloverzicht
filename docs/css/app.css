@@ -134,3 +134,9 @@ main > .lockeuze { margin-bottom: 14px; }
 .mattab th, .mattab td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .mattab th:first-child, .mattab td:first-child { text-align: left; } .mattab td.laag { color: var(--r); font-weight: 700; }
 .ev.mat-telling { border-color: var(--t); } .ev.mat-uit { border-color: var(--r); } .ev.mat-terug, .ev.mat-erbij { border-color: var(--g); } .ev.mat-verplaatst { border-color: #8a5cc2; }
+.ico { width: 20px; height: 20px; fill: none; stroke: var(--t); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; flex: none; }
+.matblok { display: block; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; text-decoration: none; color: var(--ink); }
+.mb-kop { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 15px; } .mb-kop .pijl { margin-left: auto; color: var(--mut); font-size: 20px; }
+.mb-items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 8px; }
+.mb-i { background: var(--t2); border-radius: 8px; padding: 6px 8px; font-size: 12px; color: var(--mut); line-height: 1.25; }
+.mb-i b { display: block; font-size: 18px; color: var(--ink); } .mb-i.laag { background: var(--r2); } .mb-i.laag b { color: var(--r); }

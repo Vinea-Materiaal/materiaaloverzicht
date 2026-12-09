@@ -138,7 +138,7 @@
   function nav(active) {
     const l = gekozenLoc() || (D.locaties[0] ? D.locaties[0].id : '');
     const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
-    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${it('#/materiaal?loc=' + l, '<b>🦺</b>Materiaal', 'mat')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
+    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${beheer() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') + it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
   }
   function gebrekKaart(g, opts) {
     opts = opts || {};
@@ -182,8 +182,8 @@
       ${D.locaties.length > 1 ? `<h2>Locatie</h2>${locKeuze(loc, l => '#/?loc=' + l)}` : ''}
       ${!loc ? '<p class="leeg">Kies hierboven je locatie. Je telefoon onthoudt de keuze.</p>' : `
       ${kader() ? `<a class="loc" href="#/locatie/${loc}" style="margin-top:12px"><div><b>Overzicht ${esc(locNaam(loc))}</b><div class="meta">Aantallen per type, bestellijst en wat er nog bekeken moet worden</div></div><div class="nums">${(() => { const bs = D.boten.filter(b => b.locatie === loc && actief(b)); return `<span class="n ok">${bs.filter(b => status(b.id).s === 'ja').length}</span><span class="n nee">${bs.filter(b => status(b.id).s === 'nee').length}</span>`; })()}</div></a>` : ''}
-      <a class="loc" href="#/materiaal?loc=${loc}" style="margin-top:8px"><div><b>🦺 Algemeen materiaal ${esc(locNaam(loc))}</b><div class="meta">Zwemvesten, wetsuits, trapezevesten, helmen, ankers en boeien</div></div><div class="nums">›</div></a>
-      <h2>Kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}`}
+      <h2>Algemeen materiaal</h2>${matBlok(loc)}
+      <h2>Boten · kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}`}
       ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/toegang">${kader() ? 'Kluscommissie of beheer? Vul de beheercode in' : 'Kaderlid of kluscommissie? Log in met de toegangscode'}</a></p>`}
     </main>` + nav('start');
   }
@@ -224,6 +224,7 @@
       ${tijdelijk.length ? tijdelijk.map(regel).join('') : '<p class="leeg">Geen tijdelijke oplossingen.</p>'}
       <h2>Deze week</h2>
       <p>${cnt('schade')} schademeldingen · ${cnt('reparatie')} reparaties · ${cnt('controle')} controles</p>
+      <h2>Algemeen materiaal</h2>${matBlok(lid)}
     </main>` + nav('over');
   }
 
@@ -462,6 +463,19 @@
   const minimum = (l, a) => { const m = D.materiaal.minimum.find(x => x.locatie === l && x.artikel === a); return m ? m.minimum : 0; };
   const perCat = () => { const c = {}; D.materiaal.artikelen.forEach(a => (c[a.categorie] = c[a.categorie] || []).push(a)); return c; };
 
+  const MAT_ICOON = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8 12 4l8.5 4-8.5 4-8.5-4Z"/><path d="M3.5 12 12 16l8.5-4"/><path d="M3.5 16 12 20l8.5-4"/></svg>';
+  function matBlok(loc) {
+    if (D.materiaal.ontbreekt || !D.materiaal.artikelen.length) return '';
+    const V = voorraad(), t = V.tel[loc], cats = perCat();
+    const items = Object.keys(cats).map(c => {
+      const tot = cats[c].reduce((s, a) => s + V.get(loc, a.id), 0);
+      const laag = cats[c].some(a => minimum(loc, a.id) && V.get(loc, a.id) < minimum(loc, a.id));
+      return `<span class="mb-i${laag ? ' laag' : ''}"><b>${t || tot ? tot : '–'}</b>${esc(c)}</span>`;
+    }).join('');
+    return `<a class="matblok" href="#/materiaal?loc=${loc}"><div class="mb-kop">${MAT_ICOON}<b>Algemeen materiaal</b><span class="pijl">›</span></div>
+      <div class="mb-items">${items}</div><div class="meta">${t ? 'Laatst geteld: ' + dag(t.datum) + ' door ' + esc(t.naam) : 'Nog niet geteld'}</div></a>`;
+  }
+
   function scrMateriaal(q) {
     const loc = q.get('loc') && D.locaties.some(l => l.id === q.get('loc')) ? q.get('loc') : (gekozenLoc() || D.locaties[0].id);
     kiesLoc(loc);
@@ -483,7 +497,7 @@
       <div class="actions">
         <a class="btn" href="#/materiaal/uit?loc=${loc}">− Uit gebruik melden (kapot of kwijt)</a>
         <a class="btn ghost" href="#/materiaal/terug?loc=${loc}">+ Terug in gebruik (gemaakt of gevonden)</a>
-        ${kader() ? `<div class="drie"><a class="sbtn" href="#/materiaal/tellen?loc=${loc}">🔢 Tellen</a><a class="sbtn" href="#/materiaal/verplaatsen?loc=${loc}">⇄ Verplaatsen</a><a class="sbtn" href="#/materiaal/erbij?loc=${loc}">＋ Aangeschaft</a></div>` : ''}
+        ${kader() ? `<div class="drie"><a class="sbtn" href="#/materiaal/tellen?loc=${loc}">Tellen</a><a class="sbtn" href="#/materiaal/verplaatsen?loc=${loc}">⇄ Verplaatsen</a><a class="sbtn" href="#/materiaal/erbij?loc=${loc}">＋ Aangeschaft</a></div>` : ''}
       </div>
       <h2>Aantallen ${esc(locNaam(loc))}</h2>${tabel}
       ${alle}
