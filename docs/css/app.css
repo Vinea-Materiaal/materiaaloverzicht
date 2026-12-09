@@ -13,7 +13,7 @@ p { margin: 0 0 10px; }
 .top-in { max-width: 640px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
 .top a { color: #fff; text-decoration: none; }
 .back, .logo { font-size: 26px; line-height: 1; width: 28px; }
-.logo { font-size: 20px; }
+.logo { width: 58px; flex: none; display: flex; align-items: center; } .logo img { width: 58px; height: auto; display: block; }
 .tt { flex: 1; min-width: 0; }
 .t1 { font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t2 { font-size: 12px; opacity: .85; }
@@ -157,3 +157,5 @@ main > .lockeuze { margin-bottom: 14px; }
 .welkom { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; text-align: center; gap: 16px; padding: 32px 24px; max-width: 480px; margin: 0 auto; box-sizing: border-box; }
 .welkom .wk-logo { width: 190px; height: auto; margin: 0 auto 8px; } .welkom h1 { font-size: 24px; line-height: 1.25; margin: 0; } .welkom p { margin: 0; }
 .welkom .btn { margin-top: 8px; }
+
+.top .who { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
