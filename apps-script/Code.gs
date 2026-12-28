@@ -5,6 +5,7 @@
  * Het levert de gegevens aan de website en schrijft nieuwe meldingen weg.
  *
  * Eenmalig instellen: zie INSTALLATIE.md
+ * Versie 5 (december 2026): geen startcodes meer in het script; ontbrekende codes worden willekeurig gemaakt.
  * Versie 4 (december 2026): vier toegangsniveaus (instructeur, kader, klus, beheer); zonder code geen gegevens.
  * Versie 3 (december 2026): algemeen materiaal (aantallen per locatie).
  * Versie 2 (december 2026): toegangscodes in tabblad Instellingen, verplaatsen van boten, meerdere meldingen tegelijk.
@@ -120,6 +121,19 @@ function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).se
 // ---------- toegangscodes ----------
 // De codes staan in het tabblad "Instellingen" (kolom A = naam, kolom B = waarde).
 // Pas ze daar aan; de site hoeft niet opnieuw. Bestaat het tabblad niet, dan maakt het script het aan.
+// Willekeurige startcode, bijv. "kfmt-7r3x-hq9w". Er staan bewust geen codes in dit script: de repository is openbaar.
+function nieuweCode_() {
+  const tekens = 'abcdefghjkmnpqrstuvwxyz23456789';   // zonder i, l, o, 0 en 1 (lezen lastig)
+  const hex = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  let c = '';
+  // Per teken 4 hexcijfers uit de willekeurige delen van de UUID's (vaste versiecijfers overgeslagen)
+  const bron = hex.slice(0, 12) + hex.slice(17, 32) + hex.slice(32, 44) + hex.slice(49, 64);
+  for (let i = 0; i < 12; i++) {
+    if (i && i % 4 === 0) c += '-';
+    c += tekens[parseInt(bron.substr(i * 4, 4), 16) % tekens.length];
+  }
+  return c;
+}
 function instellingen_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName('Instellingen');
@@ -136,10 +150,10 @@ function instellingen_() {
     for (let i = 1; i < v.length; i++) if (String(v[i][0]).trim() === 'beheercode') sh.getRange(i + 1, 1).setValue('kluscode');
     o = lees();
     const erbij = [];
-    if (!('instructeurscode' in o)) erbij.push(['instructeurscode', '2424', 'Niveau 1 · instructeur: site openen, bootcontrole, schade en reparatie melden, materiaal uit/terug']);
-    if (!('kadercode' in o)) erbij.push(['kadercode', 'Kader2027', 'Niveau 2 · schipper en zeilcoach: daarnaast overzicht per locatie en materiaal tellen/verplaatsen/aanschaf']);
-    if (!('kluscode' in o)) erbij.push(['kluscode', 'VineaKlus27', 'Niveau 3 · hoofdinstructeur en kluscommissie: daarnaast klussenlijst en boten verplaatsen']);
-    erbij.push(['beheercode', 'VineaBeheer2027', 'Niveau 4 · beheerder: daarnaast Beheer (QR-codes, proefmeldingen)']);
+    if (!('instructeurscode' in o)) erbij.push(['instructeurscode', nieuweCode_(), 'Niveau 1 · instructeur: site openen, bootcontrole, schade en reparatie melden, materiaal uit/terug']);
+    if (!('kadercode' in o)) erbij.push(['kadercode', nieuweCode_(), 'Niveau 2 · schipper en zeilcoach: daarnaast overzicht per locatie en materiaal tellen/verplaatsen/aanschaf']);
+    if (!('kluscode' in o)) erbij.push(['kluscode', nieuweCode_(), 'Niveau 3 · hoofdinstructeur en kluscommissie: daarnaast klussenlijst en boten verplaatsen']);
+    erbij.push(['beheercode', nieuweCode_(), 'Niveau 4 · beheerder: daarnaast Beheer (QR-codes, proefmeldingen)']);
     sh.getRange(sh.getLastRow() + 1, 1, erbij.length, 3).setValues(erbij);
     const w = sh.getDataRange().getValues();
     for (let i = 1; i < w.length; i++) {

@@ -47,3 +47,11 @@ Nieuw: de toegangscodes staan in de sheet en worden door het script gecontroleer
 
 Niveaus: 1 instructeur · 2 schipper, zeilcoach · 3 HI, kluscommissie · 4 beheerder.
 Zonder geldige code geeft het script geen gegevens meer terug.
+
+## Update naar versie 5 (geen startcodes in het script)
+
+Er staan geen toegangscodes meer in het script. Ontbreken er codes in het tabblad Instellingen, dan maakt het script willekeurige codes. Bestaande codes blijven staan.
+
+1. Heb je de codes uit versie 4 nooit veranderd? Zet dan eerst in het tabblad **Instellingen** vier nieuwe, eigen codes. De oude startcodes blijven zichtbaar in de geschiedenis van deze openbare repository. Nieuwe codes werken meteen.
+2. Extensies › Apps Script › plak de nieuwe `Code.gs` over de oude en sla op.
+3. Implementeren › Implementaties beheren › potloodje › Versie: Nieuwe versie › Implementeren. De URL blijft hetzelfde.
