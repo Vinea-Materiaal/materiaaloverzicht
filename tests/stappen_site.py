@@ -429,6 +429,7 @@ ok('Paspoort: jaar, prijs, kosten per jaar, geschiedenis', all((x in tx for x in
 pg.click('[data-doe=alles]') if pg.locator('[data-doe=alles]').count() else None
 rust(pg)
 naar(pg, '#/vloot/vervanging')
+ok('Staven kloppen met de bedragen', pg.evaluate("()=>{const v=[...document.querySelectorAll('.staaf')].map(e=>[+e.dataset.tekst.split(': ')[1].split(',')[0].replace(/[^0-9]/g,''),e.querySelector('i').getBoundingClientRect().height]).filter(x=>x[0]>0);const m=v.reduce((a,b)=>b[0]>a[0]?b:a);return v.length>3&&v.every(x=>Math.abs(x[1]/m[1]-x[0]/m[0])<0.02)}"))
 pg.locator('.staaf').nth(2).click()
 ok('Vervangingsplanning: tik op een jaar toont wat het is', '×' in pg.inner_text('#staaftekst'), pg.inner_text('#staaftekst'))
 ok('Eerst aan de beurt met reden', 'Reparaties in' in T(pg))
