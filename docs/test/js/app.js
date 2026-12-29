@@ -54,14 +54,16 @@
   // Het nummerplaatje van een boot: zelfde vorm als de tag op de boot
   const tag = (p, k) => `<a class="tag s-${p.status}${/tag weg|[a-z]{4}/i.test(p.b.nummer) ? ' lang' : ''}${k ? ' ' + k : ''}" href="#/boot/${encodeURIComponent(p.b.id)}" aria-label="${esc(naam(p.b))}, ${klein(STATUS[p.status])}">${esc(p.b.nummer)}</a>`;
   const tagLos = (p, k) => `<span class="tag s-${p.status}${/tag weg|[a-z]{4}/i.test(p.b.nummer) ? ' lang' : ''}${k ? ' ' + k : ''}">${esc(p.b.nummer)}</span>`;
-  const legenda = () => `<p class="legenda"><span><i class="s-ja"></i>Inzetbaar</span><span><i class="s-let"></i>Met gebrek</span><span><i class="s-nee"></i>Niet inzetbaar</span><span><i class="s-onb"></i>Nog niet bekend</span></p>`;
+  // Alleen de kleuren uitleggen die in deze lijst voorkomen
+  const legenda = (l) => { const er = new Set(l.map(p => p.status)); return `<p class="legenda">${[['ja', 'Inzetbaar'], ['let', 'Met gebrek'], ['nee', 'Niet inzetbaar'], ['onb', 'Onbekend']].filter(x => er.has(x[0])).map(x => `<span><i class="s-${x[0]}"></i>${x[1]}</span>`).join('')}</p>`; };
+  const breek = (t) => esc(t).replace('boordmotor', '&shy;boordmotor');   // past anders niet in een smalle kolom
 
   // ---------- kopbalk, tabbladen en berichten ----------
   function kop(titel, o) {
     o = o || {}; const u = user();
     return `<header class="kop"><div class="kop-in">
       ${o.terug ? `<a class="pijl" href="${o.terug}" data-terug aria-label="Terug">${ico('links')}</a>` : `<a class="merk" href="#/" aria-label="Naar de startpagina"><img src="img/vinea-logo-wit.svg" alt="Vinea" width="62" height="15"></a>`}
-      <div class="kt"><h1>${esc(titel)}</h1>${o.plek !== undefined ? `<button type="button" class="plekknop" data-doe="kiesplek" data-naar="${esc(o.naar || '')}" data-extra="${o.zeilmaker ? 1 : ''}">${esc(o.plek ? locNaam(o.plek) : 'Kies je locatie')}${ico('omlaag')}</button>` : o.sub ? `<span class="ks">${esc(o.sub)}</span>` : ''}</div>
+      <div class="kt"><h1>${esc(titel)}</h1>${o.sub ? `<span class="ks">${esc(o.sub)}</span>` : ''}</div>
       <span class="stand" id="stand"></span>
       ${u ? `<a class="ik" href="#/ik" title="${esc(u.naam)} (${esc(u.rol)})">${esc(u.naam.split(' ')[0].slice(0, 12))}</a>` : ''}
       ${o.tabs === false ? '' : tabs(o.tab)}
@@ -69,11 +71,14 @@
   }
   function tabs(aan) {
     if (!D || !niveau()) return '';
-    const t = [['boten', '#/', 'boot', 'Boten'], ['materiaal', '#/zeilen', 'lagen', 'Materiaal']];
+    const t = [['boten', '#/', 'huis', 'Start']];
     if (kader()) t.push(['overzicht', '#/locatie/' + (plek() || plekken()[0].id), 'overzicht', 'Overzicht']);
     if (klus()) t.push(['klussen', '#/klussen', 'sleutel', 'Klussen'], ['vloot', '#/vloot', 'anker', 'Vloot']);
+    if (t.length < 2) return '';   // een instructeur heeft alleen de startpagina: geen balk nodig
     return `<nav class="tabs" aria-label="Hoofdmenu">${t.map(x => `<a href="${x[1]}"${aan === x[0] ? ' class="aan" aria-current="page"' : ''}>${ico(x[2])}<span>${x[3]}</span></a>`).join('')}</nav>`;
   }
+  // De locaties altijd als vier knoppen in beeld, zodat je ziet waar je bent en met één tik wisselt
+  const plekbalk = (loc, naar, alle) => `<div class="plekbalk${alle ? ' vijf' : ''}" role="group" aria-label="Locatie">${(alle ? [{ id: '', naam: 'Alle' }] : []).concat(plekken()).map(l => `<button type="button"${l.id === loc ? ' class="aan" aria-pressed="true"' : ''} data-doe="plek" data-id="${l.id}" data-naar="${esc(naar)}">${esc(l.naam)}</button>`).join('')}</div>`;
   function teststrook() {
     if (!TEST) return '';
     const n = niveau();
@@ -227,26 +232,30 @@
   function scrStart() {
     const loc = plek();
     if (!loc) {
-      app.innerHTML = kop('Boten', { plek: '', tab: 'boten' }) + `<main><h2 class="vraagkop">Op welke locatie ben je?</h2><div class="plekken">${plekken().map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l.id}" data-naar="#/">${ico('plek')}<span>${esc(l.naam)}</span><small>${meer(items(b => b.locatie === l.id && b.categorie !== 'zeil').length, 'item', 'items')}</small></button>`).join('')}</div></main>`;
+      app.innerHTML = kop('Materiaaloverzicht', { sub: 'Vinea Zeilscholen', tab: 'boten' }) + `<main><h2 class="vraagkop">Op welke locatie ben je?</h2><div class="plekken">${plekken().map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l.id}" data-naar="#/">${ico('plek')}<span>${esc(l.naam)}</span><small>${meer(items(b => b.locatie === l.id && b.categorie !== 'zeil').length, 'item', 'items')}</small></button>`).join('')}</div></main>`;
       return;
     }
-    const hier = items(b => b.locatie === loc && b.categorie !== 'zeil');
-    const n = { nee: hier.filter(p => p.status === 'nee').length, nc: hier.filter(p => !p.dezeWeek).length };
-    const rec = recent().filter(p => p.b.locatie === loc);
-    const groep = (cats) => { const g = groepeer(hier.filter(p => cats.includes(p.b.categorie)), p => p.b.type); return [...g.keys()].sort(typeSort).map(t => `<section class="soort"><h3>${esc(t)}</h3><div class="tags">${g.get(t).sort(opNummer).map(p => tag(p)).join('')}</div></section>`).join(''); };
-    const deel = (titel, cats) => { const h = groep(cats); return h ? `<h2>${titel}</h2><div class="soorten">${h}</div>` : ''; };
-    app.innerHTML = kop('Boten', { plek: loc, naar: '#/', tab: 'boten' }) + `<main>
-      <form class="zoek" role="search">${ico('zoek')}<input type="search" name="q" placeholder="Zoek nummer of type" autocomplete="off" autocapitalize="none" enterkeyhint="search" aria-label="Zoek op nummer of type"></form>
+    const hier = items(b => b.locatie === loc && b.categorie !== 'zeil'), tel = (st) => hier.filter(p => p.status === st).length, nc = hier.filter(p => !p.dezeWeek).length;
+    const zeil = items(b => b.categorie === 'zeil' && b.locatie === loc), weg = items((b, p) => b.categorie === 'zeil' && p.maker && p.vorigePlek === loc).length, V = L.voorraad(D);
+    const mat = V.tel[loc] ? [...groepeer(D.materiaal.artikelen, a => a.categorie)].slice(0, 2).map(([k, as]) => as.reduce((t, a) => t + (V.get(loc, a.id) || 0), 0) + ' ' + klein(k)) : ['Nog niet geteld'];
+    const groep = (cats) => { const g = groepeer(hier.filter(p => cats.includes(p.b.categorie)), p => p.b.type); return [...g.keys()].sort(typeSort).map(t => `<section class="trij"><h3>${breek(t)}</h3><div class="tags">${g.get(t).sort(opNummer).map(p => tag(p)).join('')}</div></section>`).join(''); };
+    const deel = (titel, cats) => { const h = groep(cats); return h ? `<h2>${titel}</h2><div class="tlijst">${h}</div>` : ''; };
+    app.innerHTML = kop('Materiaaloverzicht', { sub: 'Vinea Zeilscholen', tab: 'boten' }) + `<main>
+      ${kader() ? '' : '<p class="tip">Scan de QR-code op de boot, of kies hem hier.</p>'}
+      ${plekbalk(loc, '#/')}
+      <form class="zoek" role="search">${ico('zoek')}<input type="search" name="q" placeholder="Zoek op nummer of type" autocomplete="off" autocapitalize="none" enterkeyhint="search" aria-label="Zoek op nummer of type"></form>
       <div id="gevonden"></div>
       <div id="alles">
-      ${!rec.length && !kader() ? '<p class="stil tip">Of scan de QR-code op de boot met de camera van je telefoon.</p>' : ''}
-      ${kader() ? `<a class="samen" href="#/locatie/${loc}">${ico('overzicht')}<span><b class="${n.nee ? 'rood' : ''}">${n.nee} niet inzetbaar</b>, ${n.nc} deze week nog niet gecontroleerd</span>${ico('rechts')}</a>` : ''}
-      ${rec.length ? `<h2>Laatst bekeken</h2><div class="tags">${rec.map(p => `<a class="recent s-${p.status}" href="#/boot/${encodeURIComponent(p.b.id)}">${tagLos(p)}<small>${esc(p.b.type)}</small></a>`).join('')}</div>` : ''}
-      ${hier.length ? legenda() + deel('Zeilboten', ['boot']) + deel('Motorboten en motoren', ['motorboot', 'motor']) + deel('Surf', ['surf']) : '<p class="leeg">Hier liggen nu geen boten.</p>'}
+      ${kader() ? `<a class="samen" href="#/locatie/${loc}">${ico('overzicht')}<span><b>Overzicht ${esc(locNaam(loc))}</b><small>${nc ? nc + ' deze week nog controleren' : 'Alles is deze week gecontroleerd'}</small></span><em class="pil p-ja">${tel('ja') + tel('let')}</em><em class="pil p-nee">${tel('nee')}</em>${ico('rechts')}</a>` : ''}
+      <div class="tweekaart"><a class="samen" href="#/zeilen?loc=${loc}">${ico('zeil')}<span><b>Zeilen</b><small>${zeil.length} hier${weg ? '<br>' + weg + ' bij de zeilmaker' : ''}</small></span></a><a class="samen" href="#/materiaal?loc=${loc}">${ico('vest')}<span><b>Materiaal</b><small>${mat.map(esc).join('<br>')}</small></span></a></div>
+      ${hier.length ? legenda(hier) + deel('Zeilboten', ['boot']) + deel('Motorboten en motoren', ['motorboot', 'motor']) + deel('Surf', ['surf']) : '<p class="leeg">Hier liggen nu geen boten.</p>'}
       </div></main>`;
     const inp = $('.zoek input'), uit = $('#gevonden'), al = $('#alles');
-    const doe = () => { const v = inp.value.trim(); al.hidden = !!v; if (!v) { uit.innerHTML = ''; return; } const r = zoek(v); uit.innerHTML = r.length ? `<div class="rijen">${r.slice(0, 25).map(p => rij(p)).join('')}</div>${r.length > 25 ? `<p class="stil">Nog ${r.length - 25} gevonden. Typ verder om te verfijnen.</p>` : ''}` : `<p class="leeg">Niets gevonden voor "${esc(v)}". Probeer alleen het nummer.</p>`; };
-    inp.addEventListener('input', doe);
+    const laatst = recent();
+    const doe = () => { const v = inp.value.trim(); al.hidden = !!v; if (!v) { uit.innerHTML = document.activeElement === inp && laatst.length ? `<h2>Laatst bekeken</h2><div class="rijen">${laatst.slice(0, 4).map(p => rij(p)).join('')}</div>` : ''; return; } const r = zoek(v); uit.innerHTML = r.length ? `<div class="rijen">${r.slice(0, 25).map(p => rij(p)).join('')}</div>${r.length > 25 ? `<p class="stil">Nog ${r.length - 25} gevonden. Typ verder om te verfijnen.</p>` : ''}` : `<p class="leeg">Niets gevonden voor "${esc(v)}". Probeer alleen het nummer.</p>`; };
+    inp.addEventListener('input', doe); inp.addEventListener('focus', doe); 
+    const sluit = () => { if (vinger) setTimeout(sluit, 120); else if (inp.isConnected) doe(); };   // pas als je vinger los is, anders verspringt de lijst
+    inp.addEventListener('blur', () => setTimeout(sluit, 200));
     $('.zoek').onsubmit = (e) => { e.preventDefault(); const v = inp.value.trim(), r = zoek(v), hier = r.filter(p => p.b.locatie === loc && p.b.categorie !== 'zeil' && kaal(p.b.nummer) === kaal(v)), een = r.length === 1 ? r[0] : hier.length === 1 ? hier[0] : null; if (een) location.hash = '#/boot/' + encodeURIComponent(een.b.id); else inp.blur(); };
   }
 
@@ -259,7 +268,7 @@
     if (g.klus.teruggegeven) x.push(`<p class="erna">${ico('terug')}Teruggegeven door ${esc(g.klus.teruggegeven.naam)}. ${esc(g.klus.teruggegeven.beschrijving || '')} <small>${geleden(g.klus.teruggegeven.datum)}</small></p>`);
     return `<article class="kaart k-${g.staat}">
       ${o.boot ? `<a class="k-boot" href="#/boot/${encodeURIComponent(b.id)}">${tagLos(item(b.id))}<span><b>${esc(L.typeNaam(b))}</b><small>${esc(locNaam(b.locatie))}</small></span><time>${open(m.datum)}</time></a>` : ''}
-      <h3>${esc(m.onderdeel || 'Onderdeel onbekend')} <span>${esc(klein(L.SOORTEN[m.soort] || 'gebrek'))}</span></h3>
+      <h3>${esc(m.onderdeel || 'Onderdeel onbekend')} <span>${esc(klein(L.SOORTEN[m.soort] || 'gebrek'))}</span>${o.boot ? '' : `<em class="pil p-${g.staat}">${{ open: 'Open', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Onderdeel nodig' }[g.staat] || ''}</em>`}</h3>
       ${m.beschrijving ? `<p>${esc(m.beschrijving)}</p>` : ''}
       ${m.foto ? `<button type="button" class="foto" data-doe="foto"><img src="${esc(m.foto)}" alt="Foto bij de melding" loading="lazy"></button>` : ''}
       ${o.boot ? '' : `<p class="wie">${wie(m)}, ${geleden(m.datum)}${m._wacht ? '<span class="wv">, wordt verstuurd</span>' : ''}</p>`}
@@ -295,15 +304,15 @@
     const zeilActies = z && kader() && !uit ? (p.maker
       ? `<div class="verzet"><button type="button" class="knop groot" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${thuis}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuis))}</button><div class="knoppen">${plekken().filter(l => l.id !== thuis).map(l => `<button type="button" class="knop licht" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${l.id}">Terug op ${esc(l.naam)}</button>`).join('')}${makers(thuis).filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop paars licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${ico('schaar')}Naar ${esc(makerNaam(l.id))}</button>`).join('')}</div></div>`
       : `<div class="verzet"><h2>Dit zeil gaat naar</h2><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}${makers(b.locatie).map(l => `<button type="button" class="knop paars${l.ver ? ' licht' : ''}" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${ico('schaar')}${esc(l.naam)}</button>`).join('')}</div></div>`) : '';
-    app.innerHTML = kop(L.typeNaam(b), { terug: z ? '#/zeilen' : '#/', sub: locNaam(b.locatie), tab: z ? 'materiaal' : 'boten' }) + `<main class="itempag">
-      <section class="bord b-${uit ? 'onb' : p.status}"><div class="b-tag">${esc(b.nummer)}</div>
+    app.innerHTML = kop(L.typeNaam(b) + ' · ' + b.nummer, { terug: z ? '#/zeilen' : '#/', sub: locNaam(b.locatie), tab: 'boten' }) + `<main class="itempag">
+      <section class="bord b-${uit ? 'onb' : p.status}">
         <div class="b-t"><p class="b-s">${ico(uit ? 'archief' : STATICO[p.status])}${uit ? 'Uit de vloot' : esc(statusTekst(p))}</p>
         <p>${reden ? `${esc(reden.m.onderdeel)} ${esc(klein(L.SOORTEN[reden.m.soort] || 'stuk'))}${verder}` : p.status === 'maker' ? (p.verplaatst ? 'Sinds ' + dag(p.verplaatst.datum) : '') : p.oordeel ? '' : 'Er is nog niets gemeld of gecontroleerd.'}</p>
         <small>${p.oordeel ? wie(p.oordeel) + ', ' + geleden(p.oordeel.datum) : ''}${z || uit ? '' : (p.oordeel ? '. ' : '') + (p.dezeWeek ? 'Deze week gecontroleerd.' : 'Deze week nog niet gecontroleerd.')}</small></div></section>
-      ${uit ? '' : `<div class="hoofdacties"><a class="knop groot" href="${url}/schade">${ico('let')}Schade melden</a><a class="knop groot licht" href="${url}/reparatie">${ico('sleutel')}Gemaakt</a><a class="knop groot licht" href="${url}/controle">${ico('controle')}${z ? 'Controle' : 'Bootcontrole'}</a></div>`}
+      ${uit ? '' : `<div class="hoofdacties"><a class="knop groot" href="${url}/schade">${ico('let')}Schade melden</a><a class="knop groot donker" href="${url}/reparatie">${ico('sleutel')}Reparatie melden</a><a class="knop groot licht" href="${url}/controle">${ico('controle')}${z ? 'Controle' : 'Bootcontrole'}</a></div>`}
       ${zeilActies}
       <div class="kolommen"><section><h2>Open meldingen${p.open.length ? ` <small>${p.open.length}</small>` : ''}</h2>
-      ${p.open.length ? p.open.slice().reverse().map(g => meldingKaart(g, b, { knoppen: `<div class="k-knoppen"><a class="knop mini" href="${url}/reparatie?ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a>${klus() && !g.klus.opgepakt ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(b.id)}">${ico('hand')}Ik pak dit op</button>` : ''}</div>` })).join('') : '<p class="leeg">Geen open meldingen.</p>'}
+      ${p.open.length ? p.open.slice().reverse().map(g => meldingKaart(g, b, { knoppen: `<div class="k-knoppen"><a class="knop mini licht" href="${url}/reparatie?ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a>${klus() && !g.klus.opgepakt ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(b.id)}">${ico('hand')}Ik pak dit op</button>` : ''}</div>` })).join('') : '<p class="leeg">Geen open meldingen.</p>'}
       ${klus() ? `<h2>Meer</h2><div class="knoppen"><a class="knop licht" href="${url}/paspoort">${ico('paspoort')}Paspoort en kosten</a>${z || uit ? '' : `<a class="knop licht" href="#/verplaatsen?boot=${encodeURIComponent(id)}">${ico('wissel')}Naar andere locatie</a>`}${beheer() ? `<a class="knop licht" href="${url}/wijzigen">${ico('potlood')}Gegevens wijzigen</a><a class="knop licht" href="#/stickers?id=${encodeURIComponent(id)}">${ico('qr')}QR-sticker</a>` : ''}</div>` : ''}</section>
       <section><h2>Geschiedenis</h2><div id="gesch">${geschiedenis(p)}</div></section></div></main>`;
   }
@@ -387,9 +396,9 @@
 
   function scrReparatie(id, q) {
     const p = item(id); if (!p || !magMelden()) return p ? 0 : scrItem(id);
-    const b = p.b, url = '#/boot/' + encodeURIComponent(id), pre = (q.get('ref') || '').split(',').filter(Boolean), terug = q.get('van') === 'klussen' ? '#/klussen' : url;
+    const b = p.b, url = '#/boot/' + encodeURIComponent(id), pre = (q.get('ref') || '').split(',').filter(Boolean), terug = q.get('van') === 'klussen' ? stapel.slice().reverse().find(h => /^#\/klussen/.test(h)) || '#/klussen' : url;
     const op = p.open.slice().reverse(), aan = (g) => pre.length ? pre.includes(g.m.id) : op.length === 1;
-    app.innerHTML = kop('Gemaakt', { terug, sub: naam(b), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+    app.innerHTML = kop('Reparatie melden', { terug, sub: naam(b), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
       <fieldset id="f-ref"><legend>Wat heb je gemaakt?</legend>${op.map(g => `<label class="vinkrij"><input type="checkbox" name="refs" value="${esc(g.m.id)}"${aan(g) ? ' checked' : ''}><span><b>${esc(g.m.onderdeel)} ${esc(klein(L.SOORTEN[g.m.soort] || ''))}</b>${g.m.beschrijving ? `<small>${esc(g.m.beschrijving)}</small>` : ''}${g.staat !== 'open' ? `<em class="t-${g.staat}">${L.STAAT[g.staat]}</em>` : ''}</span></label>`).join('')}
         <label class="vinkrij"><input type="checkbox" name="los" value="1"${op.length ? '' : ' checked'}><span><b>Iets dat nog niet gemeld was</b></span></label></fieldset>
       <fieldset id="f-los"${op.length ? ' hidden' : ''}><legend>Welk onderdeel?</legend>${onderdeelKeuze(b, 'ond')}</fieldset>
@@ -467,7 +476,6 @@
 
   // ---------- materiaal: zeilen ----------
   const segment = (l, aan) => `<div class="segment">${l.map(x => `<a href="${x[1]}"${x[0] === aan ? ' class="aan" aria-current="page"' : ''}>${x[2]}</a>`).join('')}</div>`;
-  const matSegment = (aan) => segment([['zeilen', '#/zeilen', 'Zeilen'], ['overig', '#/materiaal', 'Vesten en meer']], aan);
   let keuze = null;   // aangevinkte zeilen (null = niet aan het kiezen)
   function scrZeilen(q) {
     const maker = isMaker(q.get('loc') || ''), loc = maker ? L.ZEILMAKER : (plekken().some(l => l.id === q.get('loc')) ? q.get('loc') : plek() || plekken()[0].id);
@@ -478,11 +486,11 @@
     const g = groepeer(hier, p => p.b.type), stuk = hier.filter(p => p.status === 'nee').length, met = hier.filter(p => p.status === 'let').length;
     const vandaan = maker ? null : items((b, p) => b.categorie === 'zeil' && p.maker && p.vorigePlek === loc);
     const plaat = (p) => keuze ? `<button type="button" class="tag s-${p.status}${keuze.has(p.b.id) ? ' gekozen' : ''}" aria-pressed="${keuze.has(p.b.id)}" data-doe="kieszeil" data-id="${esc(p.b.id)}">${esc(p.b.nummer)}</button>` : `<button type="button" class="tag s-${p.status}" data-doe="zeil" data-id="${esc(p.b.id)}" aria-label="${esc(naam(p.b))}, ${klein(STATUS[p.status])}">${esc(p.b.nummer)}</button>`;
-    app.innerHTML = kop('Zeilen', { plek: loc, naar: '#/zeilen?loc=', zeilmaker: true, tab: 'materiaal' }) + `<main>${matSegment('zeilen')}
-      <div class="plekrij">${plekken().map(l => l.id).concat(L.ZEILMAKER).map(l => `<a href="#/zeilen?loc=${l}"${l === loc ? ' class="aan"' : ''}>${esc(locNaam(l))} <b>${ligt(l).length}</b></a>`).join('')}</div>
-      <div class="kopregel"><p>${maker ? meer(hier.length, 'zeil', 'zeilen') + ' bij de zeilmaker' : `${meer(hier.length, 'zeil', 'zeilen')} hier${stuk ? `, <b class="rood">${stuk} niet inzetbaar</b>` : ''}${met ? `, ${met} met een gebrek` : ''}${vandaan && vandaan.length ? `. Van hier bij de zeilmaker: ${vandaan.length}` : ''}`}</p>${kader() && hier.length ? `<button type="button" class="knop mini licht" data-doe="kiesaan">${keuze ? 'Klaar' : 'Meer tegelijk'}</button>` : ''}</div>
+    app.innerHTML = kop('Zeilen', { terug: maker ? '#/zeilen' : '#/', sub: maker ? 'Bij de zeilmaker' : locNaam(loc), tab: 'boten' }) + `<main>${maker ? '' : plekbalk(loc, '#/zeilen?loc=')}
+      ${maker ? '' : `<a class="samen smal" href="#/zeilen?loc=${L.ZEILMAKER}">${ico('schaar')}<span><b>${ligt(L.ZEILMAKER).length} bij de zeilmaker</b>${vandaan.length ? `<small>waarvan ${vandaan.length} van ${esc(locNaam(loc))}</small>` : ''}</span>${ico('rechts')}</a>`}
+      <div class="kopregel"><p>${maker ? meer(hier.length, 'zeil', 'zeilen') + ' bij de zeilmaker' : `${meer(hier.length, 'zeil', 'zeilen')} hier${stuk ? `, <b class="rood">${stuk} niet inzetbaar</b>` : ''}${met ? `, ${met} met een gebrek` : ''}`}</p>${kader() && hier.length ? `<button type="button" class="knop mini licht" data-doe="kiesaan">${keuze ? 'Klaar' : 'Meer tegelijk'}</button>` : ''}</div>
       ${maker ? makers(plek()).map(k => { const l = hier.filter(p => p.b.locatie === k.id); return `<h2>${esc(k.naam)} <small>${l.length}</small></h2>${l.length ? `<div class="rijen">${l.sort((a, b) => a.verplaatst && b.verplaatst && a.verplaatst.datum < b.verplaatst.datum ? -1 : 1).map(p => { const t = thuisVan(p); return `<div class="rij maker">${keuze ? plaat(p) : tagLos(p)}<a class="r-t" href="#/boot/${encodeURIComponent(p.b.id)}"><b>${esc(L.typeNaam(p.b))}</b><small>Van ${esc(locNaam(t))}${p.verplaatst ? ', ' + open(p.verplaatst.datum) + ' weg' : ''}${p.open.length ? '. ' + esc(p.open.map(x => x.m.onderdeel + ' ' + klein(L.SOORTEN[x.m.soort])).join(', ')) : ''}</small></a>${kader() && !keuze ? `<button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(p.b.id)}" data-naar="${t}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(t))}</button>` : ''}</div>`; }).join('')}</div>` : '<p class="leeg">Hier zijn nu geen zeilen.</p>'}`; }).join('')
-        : hier.length ? legenda() + `<div class="soorten">${[...g.keys()].sort(typeSort).map(t => { const s = groepeer(g.get(t), p => p.b.soort); return `<section class="soort zeil"><h3>${esc(t)}</h3>${[...s.keys()].map(k => `<div class="zrij"><span>${esc(k)}</span><div class="tags">${s.get(k).sort(opNummer).map(plaat).join('')}</div></div>`).join('')}</section>`; }).join('')}</div>` : `<p class="leeg">Op ${esc(locNaam(loc))} liggen nu geen zeilen.</p>`}
+        : hier.length ? legenda(hier) + `<div class="soorten">${[...g.keys()].sort(typeSort).map(t => { const s = groepeer(g.get(t), p => p.b.soort); return `<section class="soort zeil"><h3>${esc(t)}</h3>${[...s.keys()].map(k => `<div class="zrij"><span>${esc(k)}</span><div class="tags">${s.get(k).sort(opNummer).map(plaat).join('')}</div></div>`).join('')}</section>`; }).join('')}</div>` : `<p class="leeg">Op ${esc(locNaam(loc))} liggen nu geen zeilen.</p>`}
       ${keuze ? `<div class="kiesbalk"><p>${keuze.size ? meer(keuze.size, 'zeil', 'zeilen') + ' gekozen. Waar gaan ze heen?' : 'Tik de zeilen aan die je wilt verplaatsen.'}</p>${keuze.size ? `<div class="knoppen">${plekken().filter(l => l.id !== loc).map(l => `<button type="button" class="knop mini" data-doe="keuzenaar" data-naar="${l.id}">${maker ? 'Terug op ' : ''}${esc(l.naam)}</button>`).join('')}${maker ? '' : makers(loc).map(l => `<button type="button" class="knop mini paars${l.ver ? ' licht' : ''}" data-doe="keuzenaar" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}</div>` : ''}</div>` : ''}
     </main>`;
   }
@@ -490,7 +498,7 @@
     const p = item(id), b = p.b, laatste = p.open[p.open.length - 1];
     venster(`${vKop(esc(naam(b)), `<span class="t-${p.status}">${ico(STATICO[p.status])}${esc(statusTekst(p))}</span>${laatste ? `<br>${esc(laatste.m.onderdeel)} ${esc(klein(L.SOORTEN[laatste.m.soort]))}. ${esc(laatste.m.beschrijving)}` : ''}`)}
       ${kader() ? `<h3>Dit zeil gaat naar</h3><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${esc(l.naam)}</button>`).join('')}${makers(b.locatie).map(l => `<button type="button" class="knop paars${l.ver ? ' licht' : ''}" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${ico('schaar')}${esc(l.naam)}</button>`).join('')}</div>` : ''}
-      <h3>Of</h3><div class="knoppen"><a class="knop licht" href="#/boot/${encodeURIComponent(id)}/schade" data-dicht>${ico('let')}Schade melden</a>${p.open.length ? `<a class="knop licht" href="#/boot/${encodeURIComponent(id)}/reparatie" data-dicht>${ico('sleutel')}Gemaakt</a>` : ''}<a class="knop licht" href="#/boot/${encodeURIComponent(id)}" data-dicht>${ico('geschiedenis')}Alles over dit zeil</a></div>`);
+      <h3>Of</h3><div class="knoppen"><a class="knop licht" href="#/boot/${encodeURIComponent(id)}/schade" data-dicht>${ico('let')}Schade melden</a>${p.open.length ? `<a class="knop licht" href="#/boot/${encodeURIComponent(id)}/reparatie" data-dicht>${ico('sleutel')}Reparatie melden</a>` : ''}<a class="knop licht" href="#/boot/${encodeURIComponent(id)}" data-dicht>${ico('geschiedenis')}Alles over dit zeil</a></div>`);
   }
   // Zeilen verplaatsen. Terug van de zeilmaker = gemaakt en weer inzetbaar; de open meldingen gaan dan dicht.
   async function zeilenNaar(ids, naar) {
@@ -515,8 +523,8 @@
     const V = L.voorraad(D), t = V.tel[loc], c = groepeer(D.materiaal.artikelen, a => a.categorie);
     const log = D.materiaal.log.filter(r => r.locatie === loc || r.naar === loc).sort((x, y) => x.datum < y.datum ? 1 : -1), samen = [];
     log.forEach(r => { const p = samen[samen.length - 1]; if (r.soort === 'telling' && p && p.soort === 'telling' && p.datum.slice(0, 16) === r.datum.slice(0, 16) && p.naam === r.naam) p.n++; else samen.push(Object.assign({ n: 1 }, r)); });
-    app.innerHTML = kop('Materiaal', { plek: loc, naar: '#/materiaal?loc=', tab: 'materiaal' }) + `<main>${matSegment('overig')}
-      <div class="kopregel"><p>${t ? 'Geteld op ' + dag(t.datum) + ' door ' + esc(t.naam) + '.' : 'Hier is nog niet geteld.'} Tik op een regel als er iets kapot, kwijt of terug is.</p>${kader() ? `<a class="knop mini licht" href="#/materiaal/tellen?loc=${loc}">${ico('lijst')}Tellen</a>` : ''}</div>
+    app.innerHTML = kop('Algemeen materiaal', { terug: '#/', sub: locNaam(loc), tab: 'boten' }) + `<main>${plekbalk(loc, '#/materiaal?loc=')}
+      <div class="kopregel"><p>Kapot, kwijt of weer terug? Tik op de maat. <small>${t ? 'Geteld op ' + dag(t.datum) + ' door ' + esc(t.naam) + '.' : 'Hier is nog niet geteld.'}</small></p>${kader() ? `<a class="knop mini licht" href="#/materiaal/tellen?loc=${loc}">${ico('lijst')}Tellen</a>` : ''}</div>
       <div class="matkol">${[...c].map(([k, as]) => `<section class="matcat"><h3>${esc(k)}</h3>${as.map(a => { const n = V.get(loc, a.id), min = minimum(loc, a.id), laag = min && n < min; return `<button type="button" class="matrij${laag ? ' laag' : ''}" data-doe="artikel" data-id="${esc(a.id)}" data-loc="${loc}"><span>${esc(a.maat)}</span>${laag ? `<small>minimaal ${min}</small>` : ''}<b>${V.bekend(loc, a.id) ? n : '–'}</b>${ico('rechts')}</button>`; }).join('')}</section>`).join('')}</div>
       ${kader() ? `<div class="knoppen"><a class="knop licht" href="#/materiaal/verplaatsen?loc=${loc}">${ico('wissel')}Meer tegelijk naar een andere locatie</a></div>
       <details class="blok"><summary>Alle locaties naast elkaar</summary><div class="scrollx"><table class="tabel"><thead><tr><th>Artikel</th>${plekken().map(l => `<th>${esc(l.naam)}</th>`).join('')}<th>Totaal</th></tr></thead><tbody>${D.materiaal.artikelen.map(a => { let s = 0; const x = plekken().map(l => { const n = V.get(l.id, a.id); s += n; return `<td${minimum(l.id, a.id) && n < minimum(l.id, a.id) ? ' class="rood"' : ''}>${V.bekend(l.id, a.id) ? n : '–'}</td>`; }).join(''); return `<tr><th>${esc(artNaam(a.id))}</th>${x}<td><b>${s}</b></td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
@@ -582,19 +590,17 @@
     const zeil = items((b, p) => b.categorie === 'zeil' && (b.locatie === loc || (p.maker && p.vorigePlek === loc)));
     const week = D.meldingen.filter(m => { const p = item(m.bootId); return p && p.b.locatie === loc && wk(m) === D.weekNu; }), tel = (t) => week.filter(m => m.type === t).length;
     const wat = (p) => p.open.map(x => `${esc(x.m.onderdeel)} ${esc(klein(L.SOORTEN[x.m.soort] || ''))}${x.klus.besteld ? ' (besteld)' : x.klus.opgepakt ? ' (opgepakt door ' + esc(x.klus.opgepakt.naam) + ')' : x.staat === 'onderdeel' ? ' (onderdeel nodig)' : ''}`).join(', ');
-    app.innerHTML = kop('Overzicht', { plek: loc, naar: '#/locatie/', tab: 'overzicht' }) + `<main>
-      <div class="cijfers"><div class="c-ja"><b>${n('ja') + n('let')}</b><span>inzetbaar</span></div><div class="c-let"><b>${n('let')}</b><span>waarvan met gebrek</span></div><div class="c-nee"><b>${n('nee')}</b><span>niet inzetbaar</span></div></div>
-      <div class="voortgang"><p><b>${gez} van ${hier.length}</b> gecontroleerd in ${esc(klein(D.weekNu))}</p><div class="balk" role="img" aria-label="${gez} van ${hier.length} gecontroleerd"><i style="width:${hier.length ? 100 * gez / hier.length : 0}%"></i></div></div>
+    app.innerHTML = kop('Overzicht', { sub: D.weekNu, tab: 'overzicht' }) + `<main>${plekbalk(loc, '#/locatie/')}
+      <div class="cijfers"><div class="c-ja"><b>${n('ja') + n('let')}</b><span>inzetbaar${n('let') ? `<br>${n('let')} met gebrek` : ''}</span></div><div class="c-nee"><b>${n('nee')}</b><span>niet inzetbaar</span></div><div><b>${gez}/${hier.length}</b><span>deze week gecontroleerd</span></div></div>
       <div class="kolommen"><section>
+      <h2>Per type</h2><div class="ptype"><div class="pt-kop"><span>Type</span><span>Totaal</span><span>Inzetbaar</span><span>Niet</span><span>Nog controleren</span></div>
+      ${[...g.keys()].sort(typeSort).map(t => { const l = g.get(t).sort(opNummer), ja = l.filter(p => p.status === 'ja' || p.status === 'let').length, ne = l.filter(p => p.status === 'nee').length, nc = l.filter(p => !p.dezeWeek); return `<details data-k="${esc(t)}"><summary><span>${breek(t)}</span><span>${l.length}</span><span>${ja ? `<em class="pil p-ja">${ja}</em>` : '–'}</span><span>${ne ? `<em class="pil p-nee">${ne}</em>` : '–'}</span><span>${nc.length || '–'}</span></summary><div class="pt-in">${nc.length ? `<p>Nog controleren</p><div class="tags">${nc.map(p => `<a class="tag s-${p.status}" href="#/boot/${encodeURIComponent(p.b.id)}/controle" data-ronde="${loc}">${esc(p.b.nummer)}</a>`).join('')}</div>` : ''}${l.length > nc.length ? `<p>Deze week gecontroleerd</p><div class="tags">${l.filter(p => p.dezeWeek).map(p => tag(p)).join('')}</div>` : ''}</div></details>`; }).join('')}</div>
+      <p class="stil">Tik op een type en dan op een nummer om die boot te controleren.</p></section><section>
       <h2>Niet inzetbaar <small>${nee.length}</small></h2>${nee.length ? `<div class="rijen">${nee.sort((a, b) => a.oordeel.datum < b.oordeel.datum ? -1 : 1).map(p => `<a class="rij" href="#/boot/${encodeURIComponent(p.b.id)}">${tagLos(p)}<span class="r-t"><b>${esc(p.b.type)}</b><small>${wat(p) || 'Zie de pagina van de boot'}</small></span><time>${open(p.oordeel.datum)}</time>${ico('rechts')}</a>`).join('')}</div>` : '<p class="leeg">Alles is inzetbaar.</p>'}
       <h2>Bestellijst <small>${best.filter(x => !x.besteld).length}</small></h2>${best.length ? `<ul class="lijst">${best.map(x => `<li${x.besteld ? ' class="gedaan"' : ''}><b>${x.klussen.length}× ${esc(x.onderdeel)}</b> voor ${esc(x.type)} ${x.klussen.map(k => esc(k.b.nummer)).join(', ')}${x.besteld ? ', besteld' : ''}</li>`).join('')}</ul>` : '<p class="leeg">Er hoeft niets besteld te worden.</p>'}
       <h2>Tijdelijk opgelost <small>${tijd.length}</small></h2>${tijd.length ? `<ul class="lijst">${tijd.map(x => `<li><a href="#/boot/${encodeURIComponent(x.b.id)}">${esc(naam(x.b))}</a>: ${esc(klein(x.m.onderdeel))}, sinds ${dag(x.m.datum)}</li>`).join('')}</ul>` : '<p class="leeg">Niets tijdelijk opgelost.</p>'}
       ${laag.length ? `<h2>Te weinig materiaal <small>${laag.length}</small></h2><ul class="lijst">${laag.map(m => `<li><a href="#/materiaal?loc=${loc}">${esc(artNaam(m.artikel))}</a>: ${V.get(loc, m.artikel)}, minimaal ${m.minimum}</li>`).join('')}</ul>` : ''}
       <h2>Zeilen</h2><a class="samen" href="#/zeilen?loc=${loc}">${ico('zeil')}<span>${meer(zeil.filter(p => p.b.locatie === loc).length, 'zeil', 'zeilen')} hier, ${zeil.filter(p => p.status === 'nee').length} niet inzetbaar, ${zeil.filter(p => p.status === 'maker').length} bij de zeilmaker</span>${ico('rechts')}</a>
-      </section><section>
-      <h2>Per type</h2><div class="ptype"><div class="pt-kop"><span>Type</span><span>Totaal</span><span>Inzetbaar</span><span>Niet</span><span>Nog controleren</span></div>
-      ${[...g.keys()].sort(typeSort).map(t => { const l = g.get(t).sort(opNummer), ja = l.filter(p => p.status === 'ja' || p.status === 'let').length, ne = l.filter(p => p.status === 'nee').length, nc = l.filter(p => !p.dezeWeek); return `<details data-k="${esc(t)}"><summary><span>${esc(t)}</span><span>${l.length}</span><span class="t-ja">${ja || '–'}</span><span class="t-nee">${ne || '–'}</span><span>${nc.length || '–'}</span></summary><div class="pt-in">${nc.length ? `<p>Nog controleren</p><div class="tags">${nc.map(p => `<a class="tag s-${p.status}" href="#/boot/${encodeURIComponent(p.b.id)}/controle" data-ronde="${loc}">${esc(p.b.nummer)}</a>`).join('')}</div>` : ''}${l.length > nc.length ? `<p>Deze week gecontroleerd</p><div class="tags">${l.filter(p => p.dezeWeek).map(p => tag(p)).join('')}</div>` : ''}</div></details>`; }).join('')}</div>
-      <p class="stil">Tik op een type en dan op een nummer om die boot te controleren.</p>
       <h2>Deze week</h2><p>${meer(tel('schade'), 'schademelding', 'schademeldingen')}, ${meer(tel('reparatie'), 'reparatie', 'reparaties')} en ${meer(tel('controle'), 'controle', 'controles')}.</p></section></div></main>`;
   }
 
@@ -604,18 +610,20 @@
     const u = (o) => { const p = new URLSearchParams(q); Object.keys(o).forEach(k => o[k] ? p.set(k, o[k]) : p.delete(k)); const s = p.toString(); return '#/klussen' + (s ? '?' + s : ''); };
     let l = L.klussen(D, { loc, cat }); const mijn = l.filter(g => g.klus.opgepakt && ikBen(g.klus.opgepakt)); const alle = l.length;
     if (vrij) l = l.filter(g => !g.klus.opgepakt);
-    const kaart = (g) => meldingKaart(g, g.b, { boot: true, knoppen: isMaker(g.b.locatie) ? `<div class="k-knoppen"><button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(g.b.id)}" data-naar="${thuisVan(item(g.b.id))}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuisVan(item(g.b.id))))}</button></div>` : `<div class="k-knoppen">${g.klus.opgepakt ? (ikBen(g.klus.opgepakt) ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('terug')}Teruggeven</button>` : '') : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('hand')}Ik pak dit op</button>`}${g.klus.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('pakket')}Besteld</button>`}<a class="knop mini" href="#/boot/${encodeURIComponent(g.b.id)}/reparatie?van=klussen&ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a></div>` });
+    const knop = (g) => isMaker(g.b.locatie) ? `<div class="k-knoppen"><button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(g.b.id)}" data-naar="${thuisVan(item(g.b.id))}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuisVan(item(g.b.id))))}</button></div>` : `<div class="k-knoppen">${g.klus.opgepakt ? (ikBen(g.klus.opgepakt) ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('terug')}Teruggeven</button>` : '') : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('hand')}Ik pak dit op</button>`}${g.klus.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('pakket')}Besteld</button>`}<a class="knop mini" href="#/boot/${encodeURIComponent(g.b.id)}/reparatie?van=klussen&ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a></div>`;
+    const breed = breedScherm.matches;
+    const stand = (g) => { const x = [g.klus.opgepakt && ico('hand') + (ikBen(g.klus.opgepakt) ? 'Jij' : esc(g.klus.opgepakt.naam)), g.klus.besteld ? ico('pakketok') + 'Besteld' : g.staat === 'onderdeel' && ico('pakket') + 'Onderdeel nodig'].filter(Boolean); return x.length ? `<small class="door">${x.map(y => `<span>${y}</span>`).join('')}</small>` : ''; };
+    const kaart = (g) => `<details class="klus k-${g.staat}" data-k="${esc(g.m.id)}"><summary>${tagLos(item(g.b.id))}<span class="r-t"><b>${esc(g.m.onderdeel || 'Onderdeel onbekend')} ${esc(klein(L.SOORTEN[g.m.soort] || 'gebrek'))}</b><small>${esc(L.typeNaam(g.b))}, ${esc(locNaam(g.b.locatie))}</small>${stand(g)}</span><time>${open(g.m.datum)}</time>${ico('omlaag')}</summary>${meldingKaart(g, g.b, { knoppen: knop(g) + `<a class="link klein" href="#/boot/${encodeURIComponent(g.b.id)}">Alles over ${esc(naam(g.b))}</a>` })}</details>`;
     let in_ = '';
-    if (w === 'doen') { const g = groepeer(l, x => x.groep); in_ = Object.keys(L.KLUSGROEP).map(k => { const x = g.get(k) || [], K = L.KLUSGROEP[k]; return `<section class="kgroep kg-${k}"><h2>${K.naam} <small>${x.length}</small></h2><p class="stil">${K.uitleg.charAt(0).toUpperCase() + K.uitleg.slice(1)}</p>${x.map(kaart).join('') || '<p class="leeg">Niets.</p>'}</section>`; }).join(''); in_ = `<div class="kbord">${in_}</div>`; }
-    if (w === 'mijn') in_ = mijn.length ? `<div class="kbord een">${mijn.map(kaart).join('')}</div>` : '<p class="leeg">Je hebt nog niets opgepakt. Tik bij een klus op "Ik pak dit op", dan staat hij hier.</p>';
-    if (w === 'per') { const g = groepeer(l, x => x.klus.opgepakt ? x.klus.opgepakt.naam : ''); in_ = `<div class="kbord">${[...g.keys()].sort((a, b) => !a - !b || L.natuurlijk(a, b)).map(k => `<section class="kgroep"><h2>${k ? esc(k) : 'Nog van niemand'} <small>${g.get(k).length}</small></h2>${g.get(k).map(kaart).join('')}</section>`).join('')}</div>`; }
+    if (w === 'doen') { const g = groepeer(l, x => x.groep); in_ = Object.keys(L.KLUSGROEP).map(k => { const x = g.get(k) || [], K = L.KLUSGROEP[k]; return `<details class="kgroep kg-${k}" data-k="kg-${k}"${k === 'stil' || breed ? ' open' : ''}><summary><h2>${K.naam} <small>${x.length}</small></h2><p class="stil">${K.uitleg.charAt(0).toUpperCase() + K.uitleg.slice(1)}</p>${ico('omlaag')}</summary>${x.length ? `<div class="kluslijst">${x.map(kaart).join('')}</div>` : '<p class="leeg">Niets.</p>'}</details>`; }).join(''); in_ = `<div class="kbord">${in_}</div>`; }
+    if (w === 'mijn') in_ = mijn.length ? `<div class="kluslijst">${mijn.map(kaart).join('')}</div>` : '<p class="leeg">Je hebt nog niets opgepakt. Tik bij een klus op "Ik pak dit op", dan staat hij hier.</p>';
+    if (w === 'per') { const g = groepeer(l, x => x.klus.opgepakt ? x.klus.opgepakt.naam : ''); in_ = `<div class="kbord">${[...g.keys()].sort((a, b) => !a - !b || L.natuurlijk(a, b)).map(k => `<section class="kgroep"><h2>${k ? esc(k) : 'Nog van niemand'} <small>${g.get(k).length}</small></h2><div class="kluslijst">${g.get(k).map(kaart).join('')}</div></section>`).join('')}</div>`; }
     if (w === 'bestel') { const b = L.bestellijst(D, loc), rijB = (x) => `<li class="best${x.besteld ? ' gedaan' : ''}"><div><b>${x.klussen.length}× ${esc(x.onderdeel)}</b><span>${esc(x.type)}</span></div><div class="tags">${x.klussen.map(k => tag(item(k.b.id))).join('')}</div>${x.klussen.map(k => (k.laatste && k.laatste.beschrijving) || (k.klus.besteld && k.klus.besteld.beschrijving) ? `<p>${esc(k.b.nummer)}: ${esc(x.besteld ? k.klus.besteld.beschrijving : k.laatste.beschrijving)}</p>` : '').join('')}${x.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="allebesteld" data-refs="${esc(x.klussen.map(k => k.b.id + '|' + k.m.id).join(','))}">${ico('pakket')}Besteld</button>`}</li>`;
       in_ = `<div class="kolommen"><section><h2>Nog bestellen <small>${b.filter(x => !x.besteld).length}</small></h2><ul class="bestel">${b.filter(x => !x.besteld).map(rijB).join('') || '<li class="leeg">Er hoeft niets besteld te worden.</li>'}</ul></section><section><h2>Besteld <small>${b.filter(x => x.besteld).length}</small></h2><ul class="bestel">${b.filter(x => x.besteld).map(rijB).join('') || '<li class="leeg">Er is niets onderweg.</li>'}</ul></section></div>`; }
-    app.innerHTML = kop('Klussen', { sub: 'Wat nog gemaakt moet worden', tab: 'klussen' }) + `<main class="breed">
+    const naarLoc = u({ loc: '' }); app.innerHTML = kop('Klussen', { sub: 'Wat er nog stuk is', tab: 'klussen' }) + `<main class="breed">${plekbalk(loc, naarLoc + (naarLoc.includes('?') ? '&' : '?') + 'loc=', true)}
       ${segment([['doen', u({ w: '' }), `Te doen <b>${alle}</b>`], ['mijn', u({ w: 'mijn' }), `Van mij <b>${mijn.length}</b>`], ['per', u({ w: 'per' }), 'Per klusser'], ['bestel', u({ w: 'bestel' }), 'Bestellijst']], w)}
-      <div class="filters"><label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${plekken().map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
-      ${w === 'bestel' ? '' : `<label><span>Soort</span><select data-filter="cat"><option value="">Alles</option>${L.CAT_VOLGORDE.map(c => `<option value="${c}"${c === cat ? ' selected' : ''}>${L.CATEGORIE[c].meer}</option>`).join('')}</select></label>`}
-      ${w === 'doen' ? `<label class="schuif"><input type="checkbox" data-filter="vrij" value="1"${vrij ? ' checked' : ''}><span>Alleen wat nog van niemand is</span></label>` : ''}</div>
+      ${w === 'bestel' ? '' : `<div class="filters naast"><label><span class="alleenlezer">Soort</span><select data-filter="cat"><option value="">Alle soorten</option>${L.CAT_VOLGORDE.map(c => `<option value="${c}"${c === cat ? ' selected' : ''}>${L.CATEGORIE[c].meer}</option>`).join('')}</select></label>
+      ${w === 'doen' ? `<label class="schuif"><input type="checkbox" data-filter="vrij" value="1"${vrij ? ' checked' : ''}><span>Alleen vrije klussen</span></label>` : ''}</div>`}
       ${in_}<div class="knoppen onder"><a class="knop licht" href="#/verplaatsen${loc ? '?van=' + loc : ''}">${ico('wissel')}Boten naar een andere locatie</a></div></main>`;
   }
 
@@ -656,6 +664,9 @@
   const vlootSegment = (aan) => segment([['lijst', '#/vloot', 'Lijst'], ['vervanging', '#/vloot/vervanging', 'Vervanging']].concat(beheer() ? [['beheer', '#/beheer', 'Beheer']] : []), aan);
   const signaal = (n) => `<span class="sig sig-${n}">${ico({ vervangen: 'fout', volgen: 'let', goed: 'goed', onb: 'klok' }[n])}${L.ADVIES[n]}</span>`;
   const SORTEER = { type: 'Type en nummer', leeftijd: 'Oudste eerst', schades: 'Meeste schades', kosten: 'Hoogste reparatiekosten', signaal: 'Signaal' };
+  // Op de telefoon staan de keuzes achter één regel, op de laptop naast elkaar
+  const breedScherm = window.matchMedia('(min-width: 900px)');
+  const filterblok = (aan, velden, erbij) => { const t = aan.filter(Boolean); return breedScherm.matches ? `<div class="filters">${velden}${erbij || ''}</div>` : `<div class="filterrij"><details class="filterblok" data-k="filter"><summary>${ico('filter')}<span>${t.length ? esc(t.join(', ')) : 'Filteren'}</span>${ico('omlaag')}</summary><div class="filters">${velden}</div></details>${erbij || ''}</div>`; };
   function scrVloot(q) {
     const cat = L.CATEGORIE[q.get('cat')] ? q.get('cat') : 'boot', loc = q.get('loc') || '', type = q.get('type') || '', s = SORTEER[q.get('s')] ? q.get('s') : 'type';
     const u = (o) => { const p = new URLSearchParams(q); Object.keys(o).forEach(k => o[k] ? p.set(k, o[k]) : p.delete(k)); const x = p.toString(); return '#/vloot' + (x ? '?' + x : ''); };
@@ -664,15 +675,17 @@
     const op = { type: (a, b) => typeSort(a.p.b.type, b.p.b.type) || L.natuurlijk(a.p.b.soort || '', b.p.b.soort || '') || opNummer(a.p, b.p), leeftijd: (a, b) => (b.a.p.leeftijd || -1) - (a.a.p.leeftijd || -1), schades: (a, b) => b.a.p.schades2 - a.a.p.schades2, kosten: (a, b) => b.a.p.kosten2 - a.a.p.kosten2, signaal: (a, b) => b.a.punten - a.a.punten || b.a.p.kosten2 - a.a.p.kosten2 };
     l.sort((a, b) => op[s](a, b) || op.type(a, b));
     const oud = l.filter(x => x.a.p.leeftijd !== null), waarde = l.reduce((t, x) => t + x.a.p.prijs, 0), kosten = l.reduce((t, x) => t + (x.a.p.reeks.find(r => r.jaar === nu.getFullYear()) || { kosten: 0 }).kosten, 0);
+    const vrij = ({ p, a }) => `<a class="v-rij" href="#/boot/${encodeURIComponent(p.b.id)}/paspoort">${tagLos(p)}<span class="v-type">${esc(L.typeNaam(p.b))}</span><span class="v-loc">${esc(locNaam(p.b.locatie))}</span><span class="v-oud">${a.p.leeftijd === null ? '–' : a.p.leeftijd + ' jaar'}</span><span class="v-koop">${a.p.koop || '–'}${a.p.prijs ? ', ' + euro(a.p.prijs) : ''}</span><span class="v-sch">${a.p.schades2}</span><span class="v-kos">${a.p.kosten2 ? euro(a.p.kosten2) : '–'}</span>${signaal(a.niveau)}</a>`;
+    // Op de telefoon per type inklapbaar, anders is het een lijst van tien schermen
+    const vrijen = (l) => { if (!l.length) return '<p class="leeg">Niets gevonden met deze keuze.</p>'; if (breedScherm.matches || s !== 'type' || type) return l.map(vrij).join(''); const g = groepeer(l, x => L.typeNaam(x.p.b)); return [...g].map(([t, x]) => { const o = x.filter(y => y.a.p.leeftijd !== null), nv = x.filter(y => y.a.niveau === 'vervangen').length, nv2 = x.filter(y => y.a.niveau === 'volgen').length; return `<details class="vtype" data-k="v-${esc(t)}"><summary><span class="r-t"><b>${esc(t)}</b><small>${meer(x.length, 'stuk', 'stuks')}${o.length ? ', gemiddeld ' + Math.round(o.reduce((q, y) => q + y.a.p.leeftijd, 0) / o.length) + ' jaar' : ''}</small></span>${nv ? `<em class="pil p-nee">${nv} vervangen</em>` : nv2 ? `<em class="pil p-tijdelijk">${nv2} in de gaten</em>` : ''}${ico('omlaag')}</summary>${x.map(vrij).join('')}</details>`; }).join(''); };
     app.innerHTML = kop('Vloot', { sub: 'Alles wat Vinea heeft', tab: 'vloot' }) + `<main class="breed">${vlootSegment('lijst')}
       <div class="plekrij cats">${L.CAT_VOLGORDE.map(c => `<a href="${u({ cat: c === 'boot' ? '' : c, type: '' })}"${c === cat ? ' class="aan"' : ''}>${L.CATEGORIE[c].meer} <b>${n(c)}</b></a>`).join('')}</div>
-      <div class="filters"><label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${D.locaties.filter(x => cat === 'zeil' || !isMaker(x.id)).map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
+      ${filterblok([loc && locNaam(loc), type, s !== 'type' && SORTEER[s]], `<label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${D.locaties.filter(x => cat === 'zeil' || !isMaker(x.id)).map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
       <label><span>Type</span><select data-filter="type"><option value="">Alle types</option>${[...new Set(incat.map(p => p.b.type))].sort(typeSort).map(t => `<option${t === type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
-      <label><span>Volgorde</span><select data-filter="s">${Object.keys(SORTEER).map(k => `<option value="${k === 'type' ? '' : k}"${k === s ? ' selected' : ''}>${SORTEER[k]}</option>`).join('')}</select></label>
-      ${beheer() ? `<a class="knop mini" href="#/toevoegen?soort=${cat}">${ico('plus')}Toevoegen</a>` : ''}</div>
+      <label><span>Volgorde</span><select data-filter="s">${Object.keys(SORTEER).map(k => `<option value="${k === 'type' ? '' : k}"${k === s ? ' selected' : ''}>${SORTEER[k]}</option>`).join('')}</select></label>`, beheer() ? `<a class="knop mini" href="#/toevoegen?soort=${cat}">${ico('plus')}Toevoegen</a>` : '')}
       <p class="kopregel">${meer(l.length, L.CATEGORIE[cat].een.toLowerCase(), L.CATEGORIE[cat].meer.toLowerCase())}${oud.length ? ', gemiddeld ' + Math.round(oud.reduce((t, x) => t + x.a.p.leeftijd, 0) / oud.length) + ' jaar oud' : ''}. Aangeschaft voor ${euro(waarde)}, reparaties in ${nu.getFullYear()}: ${euro(kosten)}.</p>
       <div class="vlijst"><div class="v-kopr"><span>Nummer</span><span>Type</span><span>Locatie</span><span>Leeftijd</span><span>Aangeschaft</span><span>Schades 2 jaar</span><span>Reparaties 2 jaar</span><span>Signaal</span></div>
-      ${l.map(({ p, a }) => `<a class="v-rij" href="#/boot/${encodeURIComponent(p.b.id)}/paspoort">${tagLos(p)}<span class="v-type">${esc(L.typeNaam(p.b))}</span><span class="v-loc">${esc(locNaam(p.b.locatie))}</span><span class="v-oud">${a.p.leeftijd === null ? '–' : a.p.leeftijd + ' jaar'}</span><span class="v-koop">${a.p.koop || '–'}${a.p.prijs ? ', ' + euro(a.p.prijs) : ''}</span><span class="v-sch">${a.p.schades2}</span><span class="v-kos">${a.p.kosten2 ? euro(a.p.kosten2) : '–'}</span>${signaal(a.niveau)}</a>`).join('') || '<p class="leeg">Niets gevonden met deze keuze.</p>'}</div></main>`;
+      ${vrijen(l)}</div></main>`;
   }
   function scrVervanging(q) {
     const cat = L.CATEGORIE[q.get('cat')] ? q.get('cat') : '', nu = new Date(), jaar = nu.getFullYear() + (nu.getMonth() >= 8 ? 1 : 0), gem = L.typeGemiddelden(D);
@@ -835,8 +848,7 @@
 
   // ---------- acties via knoppen (data-doe) ----------
   const DOE = {
-    kiesplek: (el) => venster(vKop('Waar ben je?') + `<div class="plekken">${plekken().map(l => l.id).concat(el.dataset.extra ? L.ZEILMAKER : []).map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l}" data-naar="${esc(el.dataset.naar)}" data-dicht>${ico(isMaker(l) ? 'schaar' : 'plek')}<span>${esc(locNaam(l))}</span></button>`).join('')}</div>`),
-    plek: (el) => { const id = el.dataset.id, n = el.dataset.naar; keuze = null; zetPlek(id); if (/[=/]$/.test(n) && n !== '#/') vervang(n + id); else if (location.hash === n || (!location.hash && n === '#/')) teken(true); else vervang(n); },
+    plek: (el) => { const id = el.dataset.id, n = el.dataset.naar; keuze = null; if (id) zetPlek(id); if (/[=/]$/.test(n) && n !== '#/') vervang(n + id); else if (location.hash === n || (!location.hash && n === '#/')) teken(true); else vervang(n); },
     zeil: (el) => zeilVenster(el.dataset.id),
     kiesaan: () => { keuze = keuze ? null : new Set(); teken(true); },
     kieszeil: (el) => { const id = el.dataset.id; if (keuze.has(id)) keuze.delete(id); else keuze.add(id); teken(true); },
@@ -882,7 +894,8 @@
   // ---------- navigatie ----------
   const stapel = [], hoogte = {};   // om bij "terug" weer op dezelfde plek in de lijst uit te komen
   const ga = (h) => { if ((location.hash || '#/') === h) teken(); else if (stapel.length > 1 && stapel[stapel.length - 2] === h) history.back(); else location.hash = h; };
-  const vervang = (h) => { if (location.hash === h) teken(true); else { stapel.pop(); location.replace(h); } };
+  let vervangt = false; const vervang = (h) => { if (location.hash === h) teken(true); else { vervangt = true; stapel.pop(); location.replace(h); } };
+  const blokken = {}, openStand = () => $$('details[data-k]').map(d => [d.dataset.k, d.open]), zetOpen = (l) => (l || []).forEach(([k, o]) => { const d = $(`details[data-k="${CSS.escape(k)}"]`); if (d) d.open = o; });
   function nodig(h) {
     const p = (h || '#/').slice(1).split('?')[0].split('/').filter(Boolean);
     if (p[0] === 'locatie' || (p[0] === 'materiaal' && p[1])) return 2;
@@ -893,7 +906,7 @@
   const FORMULIER = /^#\/(boot\/[^/]+\/(schade|reparatie|controle|wijzigen)|materiaal\/|verplaatsen|toevoegen|ik|stickers)/;
   function teken(zelfde) {
     const h = location.hash || '#/', [p, qs] = h.slice(1).split('?'), q = new URLSearchParams(qs || ''), s = p.split('/').filter(Boolean).map(decodeURIComponent);
-    const y = window.scrollY, uit = $$('details[open][data-k]').map(d => d.dataset.k);
+    const y = window.scrollY, stand = openStand();
     document.body.classList.toggle('kiest', !!keuze && s[0] === 'zeilen');
     if (s[0] !== 'zeilen') keuze = null;
     if (s[0] !== 'ik' && s[2] !== 'controle') Api.wis(Api.P + 'ronde');
@@ -920,14 +933,15 @@
     else if (s[0] === 'stickers') scrStickers(q);
     else scrStart();
     toonStand();
-    if (zelfde) { uit.forEach(k => { const d = $(`details[data-k="${CSS.escape(k)}"]`); if (d) d.open = true; }); window.scrollTo(0, y); }
+    if (zelfde) { zetOpen(stand); window.scrollTo(0, y); }
     const t = $('.kt h1'); document.title = (t ? t.textContent + ' · ' : '') + 'Materiaaloverzicht Vinea';
   }
   window.addEventListener('hashchange', () => {
-    const h = location.hash || '#/', terug = stapel.length > 1 && stapel[stapel.length - 2] === h;
+    const h = location.hash || '#/', terug = !vervangt && stapel.length > 1 && stapel[stapel.length - 2] === h, stand = openStand();
+    if (!vervangt) blokken[stapel[stapel.length - 1]] = stand;
     if (terug) stapel.pop(); else stapel.push(h);
     $$('dialog').forEach(d => d.close());
-    teken(); window.scrollTo(0, terug ? hoogte[h] || 0 : 0);
+    teken(); zetOpen(vervangt ? stand : terug ? blokken[h] : null); vervangt = false; window.scrollTo(0, terug ? hoogte[h] || 0 : 0);
     if (Api.ouder(90)) ververs().catch(() => { });
   });
   window.addEventListener('scroll', () => { hoogte[location.hash || '#/'] = window.scrollY; }, { passive: true });
@@ -941,6 +955,8 @@
     const z = $('.zoek input'), a = document.activeElement;
     if (!FORMULIER.test(location.hash) && !$('dialog[open]') && !(z && z.value) && !(a && a.matches('main input:not([type=checkbox]), main select, main textarea'))) teken(true);
   }
+
+  breedScherm.addEventListener('change', bijwerken);   // telefoon gedraaid of venster breder gemaakt
 
   // Nieuwe gegevens ophalen op de achtergrond
   let haalt = false;
@@ -978,7 +994,7 @@
   })();
 
   // Zonder bereik openen, en vanzelf overstappen op een nieuwe versie van de site (niet terwijl iemand iets invult)
-  if ('serviceWorker' in navigator && location.protocol === 'https:' || /^localhost$/.test(location.hostname) && 'serviceWorker' in navigator && cfg.SW !== false) {
+  if (cfg.SW !== false && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const had = !!navigator.serviceWorker.controller; let nieuw = false;
     const wissel = () => { if (nieuw && !FORMULIER.test(location.hash) && !$('dialog[open]')) location.reload(); };
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { nieuw = true; wissel(); } });
