@@ -7,7 +7,7 @@
 window.Api = (function () {
   'use strict';
   const cfg = window.APP_CONFIG || {}, L = window.Logica, LIVE = !!cfg.API_URL, P = cfg.PREFIX || 'vm_';
-  const K = { cache: P + 'cache_v6', toegang: P + 'toegang', rij: P + 'wachtrij_v6', demo: P + 'demo_v6' };
+  const K = { cache: P + 'cache_v6', toegang: P + 'toegang', rij: P + 'wachtrij_v6', demo: P + 'demo_v7' };
   const lees = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
   const schrijf = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
   const wis = (k) => { try { localStorage.removeItem(k); } catch (e) { } };

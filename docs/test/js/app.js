@@ -31,12 +31,16 @@
   const klein = (s) => s.charAt(0).toLowerCase() + s.slice(1);
   const lid = (b) => L.CATEGORIE[b.categorie].lid;
   const meer = (n, een, meerv) => n + ' ' + (n === 1 ? een : meerv);
-  const locNaam = (id) => (D.locaties.find(l => l.id === id) || { naam: id }).naam;
-  const plekken = () => D.locaties.filter(l => l.id !== L.ZEILMAKER);
-  const plek = () => { const l = Api.lees(Api.P + 'loc'); return D.locaties.some(x => x.id === l && x.id !== L.ZEILMAKER) ? l : ''; };
-  const zetPlek = (l) => { if (l && l !== L.ZEILMAKER) Api.schrijf(Api.P + 'loc', l); };
+  const locNaam = (id) => id === L.ZEILMAKER ? 'Zeilmaker' : (D.locaties.find(l => l.id === id) || { naam: id }).naam;
+  const isMaker = (id) => id === L.ZEILMAKER || D.makers.has(id);
+  const plekken = () => D.locaties.filter(l => !isMaker(l.id));
+  const plek = () => { const l = Api.lees(Api.P + 'loc'); return plekken().some(x => x.id === l) ? l : ''; };
+  const zetPlek = (l) => { if (l && !isMaker(l)) Api.schrijf(Api.P + 'loc', l); };
+  // De zeilmakers, met die uit de regio van deze locatie vooraan. ver = zit in een andere regio.
+  const makers = (loc) => { const r = (D.locaties.find(l => l.id === loc) || {}).regio, l = D.locaties.filter(x => isMaker(x.id)), bij = l.some(x => r && x.regio === r); return l.map(x => Object.assign({ ver: bij && x.regio !== r }, x)).sort((a, b) => a.ver - b.ver); };
+  const makerNaam = (id) => locNaam(id).replace(/^Zeilmaker\b/, 'zeilmaker');
   // Waar hoort een zeil naartoe als het terugkomt van de zeilmaker?
-  const thuisVan = (p) => [p.vorigePlek, p.b.thuis, plek(), plekken()[0].id].find(x => x && x !== L.ZEILMAKER);
+  const thuisVan = (p) => [p.vorigePlek, p.b.thuis, plek(), plekken()[0].id].find(x => x && !isMaker(x));
   const items = (f) => { const u = []; D.per.forEach(p => { if (L.inVloot(p.b) && f(p.b, p)) u.push(p); }); return u; };
   const opNummer = (a, b) => L.natuurlijk(a.b.nummer, b.b.nummer);
   const TYPEVOLG = () => D.types.map(t => t.type);
@@ -44,6 +48,7 @@
   const typeSort = (a, b) => { const T = TYPEVOLG(), i = T.indexOf(a), j = T.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || L.natuurlijk(a, b); };
 
   const STATUS = { ja: 'Inzetbaar', let: 'Inzetbaar, met gebrek', nee: 'Niet inzetbaar', maker: 'Bij de zeilmaker', onb: 'Status nog niet bekend' };
+  const statusTekst = (p) => p.status === 'maker' ? 'Bij ' + makerNaam(p.b.locatie) : STATUS[p.status];
   const STATICO = { ja: 'goed', let: 'let', nee: 'fout', maker: 'schaar', onb: 'klok' };
 
   // Het nummerplaatje van een boot: zelfde vorm als de tag op de boot
@@ -267,7 +272,7 @@
     if (m.type === 'schade') { t = m.onderdeel + ' ' + klein(L.SOORTEN[m.soort] || 'stuk'); k = 'g-schade'; i = 'let'; }
     else if (m.type === 'reparatie') { t = L.OPLOSSING[m.oplossing] + ': ' + (bij() || m.onderdeel || 'los'); k = m.oplossing === 'definitief' ? 'g-goed' : 'g-tijd'; i = 'sleutel'; }
     else if (m.type === 'controle') { const mis = /niet in orde/i.test(m.beschrijving || ''); t = 'Gecontroleerd'; k = mis ? 'g-tijd' : 'g-goed'; i = 'controle'; }
-    else if (m.type === 'verplaatsing') { t = m.actie === L.ZEILMAKER ? 'Naar de zeilmaker' : m.soort === L.ZEILMAKER ? 'Terug van de zeilmaker, naar ' + locNaam(m.actie) : 'Van ' + locNaam(m.soort) + ' naar ' + locNaam(m.actie); k = 'g-plek'; i = m.actie === L.ZEILMAKER ? 'schaar' : 'wissel'; }
+    else if (m.type === 'verplaatsing') { t = isMaker(m.actie) ? 'Naar ' + makerNaam(m.actie) : isMaker(m.soort) ? 'Terug van ' + makerNaam(m.soort) + ', naar ' + locNaam(m.actie) : 'Van ' + locNaam(m.soort) + ' naar ' + locNaam(m.actie); k = 'g-plek'; i = isMaker(m.actie) ? 'schaar' : 'wissel'; }
     else if (m.type === 'beheer') { t = { toegevoegd: 'Toegevoegd', gewijzigd: 'Gegevens gewijzigd', uit: 'Uit de vloot', terug: 'Terug in de vloot' }[m.soort] || 'Beheer'; k = 'g-plek'; i = 'paspoort'; }
     else { t = ({ besteld: 'Onderdeel besteld: ', opgepakt: 'Klus opgepakt: ', teruggegeven: 'Klus teruggegeven: ' }[m.actie] || 'Klus: ') + bij(); k = 'g-klus'; i = { besteld: 'pakket', opgepakt: 'hand', teruggegeven: 'terug' }[m.actie] || 'sleutel'; }
     const mag = !['beheer'].includes(m.type) && ((ikBen(m) && dagenGeleden(m.datum) <= 2) || (klus() && dagenGeleden(m.datum) <= 14));
@@ -287,12 +292,12 @@
     const reden = p.status === 'nee' || p.status === 'let' ? p.open.slice().reverse()[0] : null;
     const verder = p.open.length > 1 ? ` en nog ${p.open.length - 1}` : '';
     const thuis = thuisVan(p);
-    const zeilActies = z && kader() && !uit ? (b.locatie === L.ZEILMAKER
-      ? `<div class="verzet"><button type="button" class="knop groot" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${thuis}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuis))}</button><div class="knoppen">${plekken().filter(l => l.id !== thuis).map(l => `<button type="button" class="knop licht" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${l.id}">Terug op ${esc(l.naam)}</button>`).join('')}</div></div>`
-      : `<div class="verzet"><h2>Dit zeil gaat naar</h2><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}<button type="button" class="knop paars" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${L.ZEILMAKER}">${ico('schaar')}De zeilmaker</button></div></div>`) : '';
+    const zeilActies = z && kader() && !uit ? (p.maker
+      ? `<div class="verzet"><button type="button" class="knop groot" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${thuis}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuis))}</button><div class="knoppen">${plekken().filter(l => l.id !== thuis).map(l => `<button type="button" class="knop licht" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${l.id}">Terug op ${esc(l.naam)}</button>`).join('')}${makers(thuis).filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop paars licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${ico('schaar')}Naar ${esc(makerNaam(l.id))}</button>`).join('')}</div></div>`
+      : `<div class="verzet"><h2>Dit zeil gaat naar</h2><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}${makers(b.locatie).map(l => `<button type="button" class="knop paars${l.ver ? ' licht' : ''}" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${ico('schaar')}${esc(l.naam)}</button>`).join('')}</div></div>`) : '';
     app.innerHTML = kop(L.typeNaam(b), { terug: z ? '#/zeilen' : '#/', sub: locNaam(b.locatie), tab: z ? 'materiaal' : 'boten' }) + `<main class="itempag">
       <section class="bord b-${uit ? 'onb' : p.status}"><div class="b-tag">${esc(b.nummer)}</div>
-        <div class="b-t"><p class="b-s">${ico(uit ? 'archief' : STATICO[p.status])}${uit ? 'Uit de vloot' : STATUS[p.status]}</p>
+        <div class="b-t"><p class="b-s">${ico(uit ? 'archief' : STATICO[p.status])}${uit ? 'Uit de vloot' : esc(statusTekst(p))}</p>
         <p>${reden ? `${esc(reden.m.onderdeel)} ${esc(klein(L.SOORTEN[reden.m.soort] || 'stuk'))}${verder}` : p.status === 'maker' ? (p.verplaatst ? 'Sinds ' + dag(p.verplaatst.datum) : '') : p.oordeel ? '' : 'Er is nog niets gemeld of gecontroleerd.'}</p>
         <small>${p.oordeel ? wie(p.oordeel) + ', ' + geleden(p.oordeel.datum) : ''}${z || uit ? '' : (p.oordeel ? '. ' : '') + (p.dezeWeek ? 'Deze week gecontroleerd.' : 'Deze week nog niet gecontroleerd.')}</small></div></section>
       ${uit ? '' : `<div class="hoofdacties"><a class="knop groot" href="${url}/schade">${ico('let')}Schade melden</a><a class="knop groot licht" href="${url}/reparatie">${ico('sleutel')}Gemaakt</a><a class="knop groot licht" href="${url}/controle">${ico('controle')}${z ? 'Controle' : 'Bootcontrole'}</a></div>`}
@@ -465,37 +470,39 @@
   const matSegment = (aan) => segment([['zeilen', '#/zeilen', 'Zeilen'], ['overig', '#/materiaal', 'Vesten en meer']], aan);
   let keuze = null;   // aangevinkte zeilen (null = niet aan het kiezen)
   function scrZeilen(q) {
-    const loc = q.get('loc') === L.ZEILMAKER ? L.ZEILMAKER : (plekken().some(l => l.id === q.get('loc')) ? q.get('loc') : plek() || plekken()[0].id);
+    const maker = isMaker(q.get('loc') || ''), loc = maker ? L.ZEILMAKER : (plekken().some(l => l.id === q.get('loc')) ? q.get('loc') : plek() || plekken()[0].id);
     if (q.get('loc')) zetPlek(loc);
-    const maker = loc === L.ZEILMAKER, hier = items(b => b.categorie === 'zeil' && b.locatie === loc), n = (l) => items(b => b.categorie === 'zeil' && b.locatie === l).length;
+    if (keuze && keuze.loc && keuze.loc !== loc) { keuze = null; document.body.classList.remove('kiest'); }   // keuze geldt voor één locatie
+    if (keuze) keuze.loc = loc;
+    const ligt = (l) => items((b, p) => b.categorie === 'zeil' && (l === L.ZEILMAKER ? p.maker : b.locatie === l)), hier = ligt(loc);
     const g = groepeer(hier, p => p.b.type), stuk = hier.filter(p => p.status === 'nee').length, met = hier.filter(p => p.status === 'let').length;
-    const vandaan = maker ? null : items((b, p) => b.categorie === 'zeil' && b.locatie === L.ZEILMAKER && p.vorigePlek === loc);
+    const vandaan = maker ? null : items((b, p) => b.categorie === 'zeil' && p.maker && p.vorigePlek === loc);
     const plaat = (p) => keuze ? `<button type="button" class="tag s-${p.status}${keuze.has(p.b.id) ? ' gekozen' : ''}" aria-pressed="${keuze.has(p.b.id)}" data-doe="kieszeil" data-id="${esc(p.b.id)}">${esc(p.b.nummer)}</button>` : `<button type="button" class="tag s-${p.status}" data-doe="zeil" data-id="${esc(p.b.id)}" aria-label="${esc(naam(p.b))}, ${klein(STATUS[p.status])}">${esc(p.b.nummer)}</button>`;
     app.innerHTML = kop('Zeilen', { plek: loc, naar: '#/zeilen?loc=', zeilmaker: true, tab: 'materiaal' }) + `<main>${matSegment('zeilen')}
-      <div class="plekrij">${D.locaties.map(l => `<a href="#/zeilen?loc=${l.id}"${l.id === loc ? ' class="aan"' : ''}>${esc(l.naam)} <b>${n(l.id)}</b></a>`).join('')}</div>
+      <div class="plekrij">${plekken().map(l => l.id).concat(L.ZEILMAKER).map(l => `<a href="#/zeilen?loc=${l}"${l === loc ? ' class="aan"' : ''}>${esc(locNaam(l))} <b>${ligt(l).length}</b></a>`).join('')}</div>
       <div class="kopregel"><p>${maker ? meer(hier.length, 'zeil', 'zeilen') + ' bij de zeilmaker' : `${meer(hier.length, 'zeil', 'zeilen')} hier${stuk ? `, <b class="rood">${stuk} niet inzetbaar</b>` : ''}${met ? `, ${met} met een gebrek` : ''}${vandaan && vandaan.length ? `. Van hier bij de zeilmaker: ${vandaan.length}` : ''}`}</p>${kader() && hier.length ? `<button type="button" class="knop mini licht" data-doe="kiesaan">${keuze ? 'Klaar' : 'Meer tegelijk'}</button>` : ''}</div>
-      ${maker ? (hier.length ? `<div class="rijen">${hier.sort((a, b) => a.verplaatst && b.verplaatst && a.verplaatst.datum < b.verplaatst.datum ? -1 : 1).map(p => { const t = thuisVan(p); return `<div class="rij maker">${keuze ? plaat(p) : tagLos(p)}<a class="r-t" href="#/boot/${encodeURIComponent(p.b.id)}"><b>${esc(L.typeNaam(p.b))}</b><small>Van ${esc(locNaam(t))}${p.verplaatst ? ', ' + open(p.verplaatst.datum) + ' weg' : ''}${p.open.length ? '. ' + esc(p.open.map(x => x.m.onderdeel + ' ' + klein(L.SOORTEN[x.m.soort])).join(', ')) : ''}</small></a>${kader() && !keuze ? `<button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(p.b.id)}" data-naar="${t}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(t))}</button>` : ''}</div>`; }).join('')}</div>` : '<p class="leeg">Er is nu niets bij de zeilmaker.</p>')
+      ${maker ? makers(plek()).map(k => { const l = hier.filter(p => p.b.locatie === k.id); return `<h2>${esc(k.naam)} <small>${l.length}</small></h2>${l.length ? `<div class="rijen">${l.sort((a, b) => a.verplaatst && b.verplaatst && a.verplaatst.datum < b.verplaatst.datum ? -1 : 1).map(p => { const t = thuisVan(p); return `<div class="rij maker">${keuze ? plaat(p) : tagLos(p)}<a class="r-t" href="#/boot/${encodeURIComponent(p.b.id)}"><b>${esc(L.typeNaam(p.b))}</b><small>Van ${esc(locNaam(t))}${p.verplaatst ? ', ' + open(p.verplaatst.datum) + ' weg' : ''}${p.open.length ? '. ' + esc(p.open.map(x => x.m.onderdeel + ' ' + klein(L.SOORTEN[x.m.soort])).join(', ')) : ''}</small></a>${kader() && !keuze ? `<button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(p.b.id)}" data-naar="${t}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(t))}</button>` : ''}</div>`; }).join('')}</div>` : '<p class="leeg">Hier zijn nu geen zeilen.</p>'}`; }).join('')
         : hier.length ? legenda() + `<div class="soorten">${[...g.keys()].sort(typeSort).map(t => { const s = groepeer(g.get(t), p => p.b.soort); return `<section class="soort zeil"><h3>${esc(t)}</h3>${[...s.keys()].map(k => `<div class="zrij"><span>${esc(k)}</span><div class="tags">${s.get(k).sort(opNummer).map(plaat).join('')}</div></div>`).join('')}</section>`; }).join('')}</div>` : `<p class="leeg">Op ${esc(locNaam(loc))} liggen nu geen zeilen.</p>`}
-      ${keuze ? `<div class="kiesbalk"><p>${keuze.size ? meer(keuze.size, 'zeil', 'zeilen') + ' gekozen. Waar gaan ze heen?' : 'Tik de zeilen aan die je wilt verplaatsen.'}</p>${keuze.size ? `<div class="knoppen">${D.locaties.filter(l => l.id !== loc).map(l => `<button type="button" class="knop mini${l.id === L.ZEILMAKER ? ' paars' : ''}" data-doe="keuzenaar" data-van="${loc}" data-naar="${l.id}">${maker ? 'Terug op ' : ''}${esc(l.naam)}</button>`).join('')}</div>` : ''}</div>` : ''}
+      ${keuze ? `<div class="kiesbalk"><p>${keuze.size ? meer(keuze.size, 'zeil', 'zeilen') + ' gekozen. Waar gaan ze heen?' : 'Tik de zeilen aan die je wilt verplaatsen.'}</p>${keuze.size ? `<div class="knoppen">${plekken().filter(l => l.id !== loc).map(l => `<button type="button" class="knop mini" data-doe="keuzenaar" data-naar="${l.id}">${maker ? 'Terug op ' : ''}${esc(l.naam)}</button>`).join('')}${maker ? '' : makers(loc).map(l => `<button type="button" class="knop mini paars${l.ver ? ' licht' : ''}" data-doe="keuzenaar" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}</div>` : ''}</div>` : ''}
     </main>`;
   }
   function zeilVenster(id) {
     const p = item(id), b = p.b, laatste = p.open[p.open.length - 1];
-    venster(`${vKop(esc(naam(b)), `<span class="t-${p.status}">${ico(STATICO[p.status])}${STATUS[p.status]}</span>${laatste ? `<br>${esc(laatste.m.onderdeel)} ${esc(klein(L.SOORTEN[laatste.m.soort]))}. ${esc(laatste.m.beschrijving)}` : ''}`)}
-      ${kader() ? `<h3>Dit zeil gaat naar</h3><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${esc(l.naam)}</button>`).join('')}<button type="button" class="knop paars" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${L.ZEILMAKER}" data-dicht>${ico('schaar')}De zeilmaker</button></div>` : ''}
+    venster(`${vKop(esc(naam(b)), `<span class="t-${p.status}">${ico(STATICO[p.status])}${esc(statusTekst(p))}</span>${laatste ? `<br>${esc(laatste.m.onderdeel)} ${esc(klein(L.SOORTEN[laatste.m.soort]))}. ${esc(laatste.m.beschrijving)}` : ''}`)}
+      ${kader() ? `<h3>Dit zeil gaat naar</h3><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${esc(l.naam)}</button>`).join('')}${makers(b.locatie).map(l => `<button type="button" class="knop paars${l.ver ? ' licht' : ''}" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${ico('schaar')}${esc(l.naam)}</button>`).join('')}</div>` : ''}
       <h3>Of</h3><div class="knoppen"><a class="knop licht" href="#/boot/${encodeURIComponent(id)}/schade" data-dicht>${ico('let')}Schade melden</a>${p.open.length ? `<a class="knop licht" href="#/boot/${encodeURIComponent(id)}/reparatie" data-dicht>${ico('sleutel')}Gemaakt</a>` : ''}<a class="knop licht" href="#/boot/${encodeURIComponent(id)}" data-dicht>${ico('geschiedenis')}Alles over dit zeil</a></div>`);
   }
   // Zeilen verplaatsen. Terug van de zeilmaker = gemaakt en weer inzetbaar; de open meldingen gaan dan dicht.
   async function zeilenNaar(ids, naar) {
     const l = [];
     ids.forEach(id => {
-      const p = item(id), van = p.b.locatie, terug = van === L.ZEILMAKER;
-      if (terug && p.open.length) l.push({ bootId: id, type: 'reparatie', refs: p.open.map(g => g.m.id), oplossing: 'definitief', beschrijving: 'Terug van de zeilmaker.', inzetbaar: 'ja' });
-      l.push({ bootId: id, type: 'verplaatsing', soort: van, actie: naar, inzetbaar: naar === L.ZEILMAKER ? 'nee' : terug ? 'ja' : '' });
+      const p = item(id), van = p.b.locatie, terug = isMaker(van) && !isMaker(naar);
+      if (terug && p.open.length) l.push({ bootId: id, type: 'reparatie', refs: p.open.map(g => g.m.id), oplossing: 'definitief', beschrijving: 'Terug van ' + makerNaam(van) + '.', inzetbaar: 'ja' });
+      l.push({ bootId: id, type: 'verplaatsing', soort: van, actie: naar, inzetbaar: isMaker(naar) ? 'nee' : terug ? 'ja' : '' });
     });
     const r = await sla(l); keuze = null; teken(true);
     const wat = ids.length === 1 ? L.typeNaam(item(ids[0]).b) + ' ' + item(ids[0]).b.nummer : ids.length + ' zeilen';
-    toast(naar === L.ZEILMAKER ? wat + (ids.length === 1 ? ' is' : ' zijn') + ' bij de zeilmaker' : wat + (ids.length === 1 ? ' ligt' : ' liggen') + ' nu op ' + locNaam(naar), { ongedaan: () => ongedaan(r) });
+    toast(isMaker(naar) ? wat + (ids.length === 1 ? ' is' : ' zijn') + ' bij ' + makerNaam(naar) : wat + (ids.length === 1 ? ' ligt' : ' liggen') + ' nu op ' + locNaam(naar), { ongedaan: () => ongedaan(r) });
   }
 
   // ---------- materiaal: vesten, pakken, helmen, ankers ----------
@@ -572,7 +579,7 @@
     const g = groepeer(hier, p => p.b.type), nee = hier.filter(p => p.status === 'nee'), kl = L.klussen(D, { loc }).filter(x => x.b.categorie !== 'zeil');
     const tijd = kl.filter(x => x.staat === 'tijdelijk'), best = L.bestellijst(D, loc), V = L.voorraad(D);
     const laag = D.materiaal.minimum.filter(m => m.locatie === loc && V.bekend(loc, m.artikel) && V.get(loc, m.artikel) < m.minimum);
-    const zeil = items((b, p) => b.categorie === 'zeil' && (b.locatie === loc || (b.locatie === L.ZEILMAKER && p.vorigePlek === loc)));
+    const zeil = items((b, p) => b.categorie === 'zeil' && (b.locatie === loc || (p.maker && p.vorigePlek === loc)));
     const week = D.meldingen.filter(m => { const p = item(m.bootId); return p && p.b.locatie === loc && wk(m) === D.weekNu; }), tel = (t) => week.filter(m => m.type === t).length;
     const wat = (p) => p.open.map(x => `${esc(x.m.onderdeel)} ${esc(klein(L.SOORTEN[x.m.soort] || ''))}${x.klus.besteld ? ' (besteld)' : x.klus.opgepakt ? ' (opgepakt door ' + esc(x.klus.opgepakt.naam) + ')' : x.staat === 'onderdeel' ? ' (onderdeel nodig)' : ''}`).join(', ');
     app.innerHTML = kop('Overzicht', { plek: loc, naar: '#/locatie/', tab: 'overzicht' }) + `<main>
@@ -597,7 +604,7 @@
     const u = (o) => { const p = new URLSearchParams(q); Object.keys(o).forEach(k => o[k] ? p.set(k, o[k]) : p.delete(k)); const s = p.toString(); return '#/klussen' + (s ? '?' + s : ''); };
     let l = L.klussen(D, { loc, cat }); const mijn = l.filter(g => g.klus.opgepakt && ikBen(g.klus.opgepakt)); const alle = l.length;
     if (vrij) l = l.filter(g => !g.klus.opgepakt);
-    const kaart = (g) => meldingKaart(g, g.b, { boot: true, knoppen: g.b.locatie === L.ZEILMAKER ? `<div class="k-knoppen"><button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(g.b.id)}" data-naar="${thuisVan(item(g.b.id))}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuisVan(item(g.b.id))))}</button></div>` : `<div class="k-knoppen">${g.klus.opgepakt ? (ikBen(g.klus.opgepakt) ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('terug')}Teruggeven</button>` : '') : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('hand')}Ik pak dit op</button>`}${g.klus.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('pakket')}Besteld</button>`}<a class="knop mini" href="#/boot/${encodeURIComponent(g.b.id)}/reparatie?van=klussen&ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a></div>` });
+    const kaart = (g) => meldingKaart(g, g.b, { boot: true, knoppen: isMaker(g.b.locatie) ? `<div class="k-knoppen"><button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(g.b.id)}" data-naar="${thuisVan(item(g.b.id))}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuisVan(item(g.b.id))))}</button></div>` : `<div class="k-knoppen">${g.klus.opgepakt ? (ikBen(g.klus.opgepakt) ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('terug')}Teruggeven</button>` : '') : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('hand')}Ik pak dit op</button>`}${g.klus.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('pakket')}Besteld</button>`}<a class="knop mini" href="#/boot/${encodeURIComponent(g.b.id)}/reparatie?van=klussen&ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a></div>` });
     let in_ = '';
     if (w === 'doen') { const g = groepeer(l, x => x.groep); in_ = Object.keys(L.KLUSGROEP).map(k => { const x = g.get(k) || [], K = L.KLUSGROEP[k]; return `<section class="kgroep kg-${k}"><h2>${K.naam} <small>${x.length}</small></h2><p class="stil">${K.uitleg.charAt(0).toUpperCase() + K.uitleg.slice(1)}</p>${x.map(kaart).join('') || '<p class="leeg">Niets.</p>'}</section>`; }).join(''); in_ = `<div class="kbord">${in_}</div>`; }
     if (w === 'mijn') in_ = mijn.length ? `<div class="kbord een">${mijn.map(kaart).join('')}</div>` : '<p class="leeg">Je hebt nog niets opgepakt. Tik bij een klus op "Ik pak dit op", dan staat hij hier.</p>';
@@ -659,7 +666,7 @@
     const oud = l.filter(x => x.a.p.leeftijd !== null), waarde = l.reduce((t, x) => t + x.a.p.prijs, 0), kosten = l.reduce((t, x) => t + (x.a.p.reeks.find(r => r.jaar === nu.getFullYear()) || { kosten: 0 }).kosten, 0);
     app.innerHTML = kop('Vloot', { sub: 'Alles wat Vinea heeft', tab: 'vloot' }) + `<main class="breed">${vlootSegment('lijst')}
       <div class="plekrij cats">${L.CAT_VOLGORDE.map(c => `<a href="${u({ cat: c === 'boot' ? '' : c, type: '' })}"${c === cat ? ' class="aan"' : ''}>${L.CATEGORIE[c].meer} <b>${n(c)}</b></a>`).join('')}</div>
-      <div class="filters"><label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${D.locaties.filter(x => cat === 'zeil' || x.id !== L.ZEILMAKER).map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
+      <div class="filters"><label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${D.locaties.filter(x => cat === 'zeil' || !isMaker(x.id)).map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
       <label><span>Type</span><select data-filter="type"><option value="">Alle types</option>${[...new Set(incat.map(p => p.b.type))].sort(typeSort).map(t => `<option${t === type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
       <label><span>Volgorde</span><select data-filter="s">${Object.keys(SORTEER).map(k => `<option value="${k === 'type' ? '' : k}"${k === s ? ' selected' : ''}>${SORTEER[k]}</option>`).join('')}</select></label>
       ${beheer() ? `<a class="knop mini" href="#/toevoegen?soort=${cat}">${ico('plus')}Toevoegen</a>` : ''}</div>
@@ -726,7 +733,7 @@
       ${c === 'motor' ? `<fieldset><legend>Merk</legend><div class="keuzes">${MERK.map(m => `<label class="keus"><input type="radio" name="merk" value="${m}"${m === v.merk ? ' checked' : ''}><span>${m}</span></label>`).join('')}</div></fieldset><fieldset><legend>Vermogen</legend><div class="keuzes">${PK.map(m => `<label class="keus"><input type="radio" name="pk" value="${m}"${m === v.pk ? ' checked' : ''}><span>${m.replace('.', ',')} pk</span></label>`).join('')}</div></fieldset>` : ''}
       ${c === 'zeil' ? `<label class="veld"><span>Van welke boot?</span>${kies('type', bootTypes, v.type)}</label><fieldset><legend>Soort zeil</legend><div class="keuzes">${ZSOORT.map(m => `<label class="keus"><input type="radio" name="zsoort" value="${m}"${m === v.zsoort ? ' checked' : ''}><span>${m === 'Zeil' ? 'Enige zeil' : m}</span></label>`).join('')}</div></fieldset>` : ''}
       <label class="veld"><span>Nummer</span><input name="nummer" autocomplete="off" maxlength="200" placeholder="${c === 'zeil' ? 'Bijvoorbeeld 3 of 1-12' : c === 'motor' ? 'Bijvoorbeeld 27' : 'Bijvoorbeeld 054 of 054-058'}"><small id="voorbeeld">${c === 'zeil' ? 'Het nummer dat op het zeil staat.' : 'Het nummer van de tag. Meer tegelijk mag: 054-058 of 7, 9, 12.'}</small></label>
-      <fieldset><legend>Waar ligt ${C.lid.startsWith('het') ? 'het' : 'hij'} nu?</legend><div class="keuzes op3">${D.locaties.filter(x => c === 'zeil' || x.id !== L.ZEILMAKER).map(x => `<label class="keus"><input type="radio" name="loc" value="${x.id}"${x.id === (v.loc || plek()) ? ' checked' : ''}><span>${esc(x.naam)}</span></label>`).join('')}</div></fieldset>
+      <fieldset><legend>Waar ligt ${C.lid.startsWith('het') ? 'het' : 'hij'} nu?</legend><div class="keuzes op3">${D.locaties.filter(x => c === 'zeil' || !isMaker(x.id)).map(x => `<label class="keus"><input type="radio" name="loc" value="${x.id}"${x.id === (v.loc || plek()) ? ' checked' : ''}><span>${esc(x.naam)}</span></label>`).join('')}</div></fieldset>
       <fieldset class="inzet"><legend>Is ${C.lid} nu inzetbaar?</legend><div class="janee"><label class="keus ja"><input type="radio" name="inz" value="ja" checked><span>${ico('goed')}Ja</span></label><label class="keus nee"><input type="radio" name="inz" value="nee"><span>${ico('fout')}Nee</span></label></div></fieldset>
       <details class="blok"${v.open ? ' open' : ''}><summary>Paspoort: bouwjaar, aanschaf en prijs <small>(mag later)</small></summary>${pasVelden(v.pas || {})}</details>
       <div class="onderbalk"><p class="fouttekst" hidden></p><div class="tweeknop"><button class="knop groot" type="submit" name="k" value="klaar">Toevoegen</button><button class="knop groot licht" type="submit" name="k" value="nog">En nog één</button></div></div></form></main>`;
@@ -828,7 +835,7 @@
 
   // ---------- acties via knoppen (data-doe) ----------
   const DOE = {
-    kiesplek: (el) => venster(vKop('Waar ben je?') + `<div class="plekken">${D.locaties.filter(l => el.dataset.extra || l.id !== L.ZEILMAKER).map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l.id}" data-naar="${esc(el.dataset.naar)}" data-dicht>${ico(l.id === L.ZEILMAKER ? 'schaar' : 'plek')}<span>${esc(l.naam)}</span></button>`).join('')}</div>`),
+    kiesplek: (el) => venster(vKop('Waar ben je?') + `<div class="plekken">${plekken().map(l => l.id).concat(el.dataset.extra ? L.ZEILMAKER : []).map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l}" data-naar="${esc(el.dataset.naar)}" data-dicht>${ico(isMaker(l) ? 'schaar' : 'plek')}<span>${esc(locNaam(l))}</span></button>`).join('')}</div>`),
     plek: (el) => { const id = el.dataset.id, n = el.dataset.naar; keuze = null; zetPlek(id); if (/[=/]$/.test(n) && n !== '#/') vervang(n + id); else if (location.hash === n || (!location.hash && n === '#/')) teken(true); else vervang(n); },
     zeil: (el) => zeilVenster(el.dataset.id),
     kiesaan: () => { keuze = keuze ? null : new Set(); teken(true); },

@@ -12,13 +12,13 @@
  *     (Niet "Nieuwe implementatie": dan verandert het adres.)
  *
  * Nieuw in versie 6: tabblad Zeilen, tabblad Types (levensduur, nieuwprijs, checklist), paspoortgegevens per boot en
- * motor, toevoegen en wijzigen vanaf de site, kosten per reparatie, zeilmaker als plek, meldingen intrekken.
+ * motor, toevoegen en wijzigen vanaf de site, kosten per reparatie, twee zeilmakers, meldingen intrekken.
  * Versie 5 (geen startcodes in het script) zit hierin.
  * Bestaande gegevens blijven staan. Er wordt niets overschreven behalve velden die je zelf wijzigt.
  */
 const VERSIE = 6;
 const TABS = {
-  'Locaties': ['id', 'naam', 'soort'],
+  'Locaties': ['id', 'naam', 'soort', 'regio'],
   'Boten': ['id', 'type', 'nummer', 'locatie', 'sectie', 'status', 'categorie', 'bouwjaar', 'aanschafjaar', 'aanschafprijs', 'levensduur', 'serienummer', 'opmerking'],
   'Zeilen': ['id', 'type', 'soort', 'nummer', 'locatie', 'status', 'bouwjaar', 'aanschafjaar', 'aanschafprijs', 'levensduur', 'serienummer', 'opmerking'],
   'Types': ['type', 'categorie', 'sectie', 'levensduur', 'nieuwprijs', 'checklist'],
@@ -31,7 +31,12 @@ const TABS = {
   'Instellingen': ['naam', 'waarde', 'uitleg']
 };
 const FOTOMAP = 'Materiaaloverzicht foto\'s';
-const ZEILMAKER = 'ZEILMAKER';
+// Een zeilmaker is een locatie met soort "extern": daar kunnen alleen zeilen heen. Nog een zeilmaker? Voeg een rij toe in
+// tabblad Locaties. De zeilmaker met dezelfde regio als de locatie krijgt op de site de opvallende knop.
+const LOCATIES_START = [
+  ['HIEM', 'Us Hiem', '', 'Friesland'], ['STEVEN', 'De Steven', '', 'Friesland'], ['VIKING', 'De Viking', '', 'Zeeland'], ['WINTER', 'Winterstalling', '', ''],
+  ['ZM-FRIESLAND', 'Zeilmaker Friesland', 'extern', 'Friesland'], ['ZM-ZEELAND', 'Zeilmaker Zeeland', 'extern', 'Zeeland']
+];
 
 // Startwaarden voor tabblad Types: type, categorie, sectie, levensduur (jaar), nieuwprijs (euro), checklist.
 // Levensduur en nieuwprijs zijn schattingen. Pas ze aan in de sheet, niet hier.
@@ -141,10 +146,11 @@ function bijwerken() {
   const ond = {}; rijen_('Onderdelen').forEach(function (r) { ond[r.type] = 1; });
   const nieuw = []; ONDERDELEN_START.forEach(function (x) { x[0].forEach(function (t) { if (!ond[t]) x[1].split('|').forEach(function (o) { nieuw.push({ type: t, onderdeel: o }); }); }); });
   schrijf_('Onderdelen', nieuw);
-  // Locaties, met de zeilmaker als plek waar alleen zeilen heen kunnen
-  const loc = rijen_('Locaties').map(function (r) { return String(r.id); });
-  const erbij = [['HIEM', 'Us Hiem', ''], ['STEVEN', 'De Steven', ''], ['VIKING', 'De Viking', ''], ['WINTER', 'Winterstalling', ''], [ZEILMAKER, 'Zeilmaker', 'extern']].filter(function (l) { return loc.indexOf(l[0]) < 0 && (!loc.length || l[0] === ZEILMAKER); });
-  schrijf_('Locaties', erbij.map(function (l) { return { id: l[0], naam: l[1], soort: l[2] }; }));
+  // Locaties: de regio invullen waar die leeg is, en de zeilmakers toevoegen als er nog geen zeilmaker in staat
+  const loc = rijen_('Locaties'), regio = {}, maker = loc.some(function (r) { return r.soort === 'extern'; });
+  LOCATIES_START.forEach(function (l) { if (l[3] && loc.some(function (r) { return r.id === l[0] && !r.regio; })) regio[l[0]] = { regio: l[3] }; });
+  pasAan_('Locaties', regio);
+  schrijf_('Locaties', LOCATIES_START.filter(function (l) { return !loc.length || (l[2] === 'extern' && !maker); }).map(function (l) { return { id: l[0], naam: l[1], soort: l[2], regio: l[3] }; }));
   instellingen_();
   fotomap_();
   PropertiesService.getScriptProperties().setProperty('opzet', String(VERSIE));
@@ -216,7 +222,7 @@ function alles_(n) {
   if (n < 3) ms = recent_(ms);
   return {
     versie: VERSIE, niveau: n,
-    locaties: rijen_('Locaties').map(function (r) { return { id: t_(r.id), naam: t_(r.naam), soort: t_(r.soort) }; }),
+    locaties: rijen_('Locaties').map(function (r) { return { id: t_(r.id), naam: t_(r.naam), soort: t_(r.soort), regio: t_(r.regio) }; }),
     types: rijen_('Types').map(function (r) { return { type: t_(r.type), categorie: t_(r.categorie), sectie: t_(r.sectie), levensduur: num_(r.levensduur) || 0, nieuwprijs: geld ? num_(r.nieuwprijs) || 0 : 0, checklist: t_(r.checklist).split(',').map(function (x) { return x.trim(); }).filter(String) }; }),
     boten: rijen_('Boten').map(item).concat(rijen_('Zeilen').map(function (r) { const o = item(r); o.categorie = 'zeil'; o.soort = t_(r.soort); return o; })),
     onderdelen: onderdelen,
@@ -319,13 +325,14 @@ function doPost(e) {
 const telaag_ = function (nodig) { return { ok: false, fout: 'Hiervoor heb je de ' + CODENAAM[nodig] + ' nodig' }; };
 
 // ---------- meldingen ----------
+function locaties_() { const o = {}; rijen_('Locaties').forEach(function (r) { o[r.id] = { extern: r.soort === 'extern' }; }); return o; }
 const MELDTYPE = { schade: 1, reparatie: 1, controle: 1, intrekking: 1, verplaatsing: 3, klus: 3 };   // minimaal niveau
 function meldingen_(lijst, n) {
   if (!lijst.length) return { ok: true };
   if (lijst.length > 300) return { ok: false, fout: 'Te veel meldingen tegelijk' };
   const item = {}; rijen_('Boten').forEach(function (r) { item[r.id] = { type: t_(r.type), naam: r.type + ' ' + r.nummer, locatie: t_(r.locatie) }; });
   rijen_('Zeilen').forEach(function (r) { item[r.id] = { type: 'Zeil', zeil: true, naam: r.type + ' ' + r.soort + ' ' + r.nummer, locatie: t_(r.locatie) }; });
-  const loc = {}; rijen_('Locaties').forEach(function (r) { loc[r.id] = 1; });
+  const loc = locaties_();
   const er = {}; kolom_('Meldingen', 'id').forEach(function (x) { er[x] = 1; });
   for (let i = 0; i < lijst.length; i++) {   // eerst alles controleren, dan pas schrijven
     const m = lijst[i], b = item[m.bootId];
@@ -333,7 +340,7 @@ function meldingen_(lijst, n) {
     if (!(m.type in MELDTYPE)) return { ok: false, fout: 'Onbekend soort melding' };
     const nodig = m.type === 'verplaatsing' && b.zeil ? 2 : MELDTYPE[m.type]; if (n < nodig) return telaag_(nodig);
     if (m.type === 'verplaatsing' && !loc[m.actie]) return { ok: false, fout: 'Onbekende locatie' };
-    if (m.type === 'verplaatsing' && m.actie === ZEILMAKER && !b.zeil) return { ok: false, fout: 'Alleen zeilen kunnen naar de zeilmaker' };
+    if (m.type === 'verplaatsing' && loc[m.actie].extern && !b.zeil) return { ok: false, fout: 'Alleen zeilen kunnen naar de zeilmaker' };
   }
   const uit = [], fotos = {}, ond = {}, extra = [];
   rijen_('Onderdelen').forEach(function (r) { ond[(r.type + '|' + r.onderdeel).toLowerCase()] = 1; });
@@ -364,8 +371,8 @@ const veld_ = function (k, x) { return GETAL[k] ? num_(x) : t_(x, 300); };
 function toevoegen_(b, n) {
   if (n < 4) return telaag_(4);
   const l = b.items || []; if (!l.length) return { ok: true }; if (l.length > 300) return { ok: false, fout: 'Te veel tegelijk' };
-  const er = {}, loc = {}; kolom_('Boten', 'id').concat(kolom_('Zeilen', 'id')).forEach(function (x) { er[x] = 1; }); rijen_('Locaties').forEach(function (r) { loc[r.id] = 1; });
-  for (let i = 0; i < l.length; i++) { const x = l[i]; if (!x.id || !x.type || !t_(x.nummer).trim()) return { ok: false, fout: 'Type en nummer zijn verplicht' }; if (!loc[x.locatie]) return { ok: false, fout: 'Onbekende locatie' }; }
+  const er = {}, loc = locaties_(); kolom_('Boten', 'id').concat(kolom_('Zeilen', 'id')).forEach(function (x) { er[x] = 1; });
+  for (let i = 0; i < l.length; i++) { const x = l[i]; if (!x.id || !x.type || !t_(x.nummer).trim()) return { ok: false, fout: 'Type en nummer zijn verplicht' }; if (!loc[x.locatie]) return { ok: false, fout: 'Onbekende locatie' }; if (loc[x.locatie].extern && x.categorie !== 'zeil') return { ok: false, fout: 'Alleen zeilen kunnen bij de zeilmaker liggen' }; }
   const maak = function (x) { const o = { id: t_(x.id, 80), locatie: t_(x.locatie, 20) }; VELDEN.forEach(function (k) { o[k] = veld_(k, x[k]); }); o.status = o.status || 'in de vloot'; return o; };
   const nieuw = l.filter(function (x) { return !er[x.id]; });
   schrijf_('Boten', nieuw.filter(function (x) { return x.categorie !== 'zeil'; }).map(maak));
@@ -409,7 +416,7 @@ function proefwissen_(n) {
 const MATSOORT = { uit: 1, terug: 1, erbij: 2, telling: 2, verplaatst: 2 };   // minimaal niveau
 function materiaal_(regels, n) {
   if (!regels.length) return { ok: true }; if (regels.length > 250) return { ok: false, fout: 'Te veel regels tegelijk' };
-  const loc = {}, art = {}, er = {}; rijen_('Locaties').forEach(function (r) { loc[r.id] = 1; }); kolom_('Algemeen materiaal', 'id').forEach(function (x) { art[x] = 1; }); kolom_('Materiaallog', 'id').forEach(function (x) { er[x] = 1; });
+  const alle = locaties_(), loc = {}, art = {}, er = {}; Object.keys(alle).forEach(function (l) { if (!alle[l].extern) loc[l] = 1; }); kolom_('Algemeen materiaal', 'id').forEach(function (x) { art[x] = 1; }); kolom_('Materiaallog', 'id').forEach(function (x) { er[x] = 1; });
   for (let i = 0; i < regels.length; i++) { const r = regels[i]; if (!(r.soort in MATSOORT)) return { ok: false, fout: 'Onbekende soort' }; if (n < MATSOORT[r.soort]) return telaag_(MATSOORT[r.soort]); if (!loc[r.locatie] || (r.soort === 'verplaatst' && !loc[r.naar])) return { ok: false, fout: 'Onbekende locatie' }; if (!art[r.artikel]) return { ok: false, fout: 'Onbekend artikel' }; }
   const uit = regels.filter(function (r) { return !er[r.id]; }).map(function (r) { return { id: t_(r.id, 60), datum: new Date(r.datum || Date.now()), week: t_(r.week, 40), locatie: t_(r.locatie, 20), artikel: t_(r.artikel, 40), soort: r.soort, aantal: Math.max(0, Math.min(9999, Math.round(Number(r.aantal) || 0))), naar: t_(r.naar, 20), naam: t_(r.naam, 80), rol: t_(r.rol, 80), opmerking: t_(r.opmerking, 500) }; });
   schrijf_('Materiaallog', uit);

@@ -56,10 +56,11 @@ Eerst het script, dan de site. De huidige site blijft op het nieuwe script gewoo
 1. Maak een kopie van de Google Sheet (Bestand › Kopie maken).
 2. Controleer in het tabblad **Instellingen** of er vier eigen codes staan. Nieuwe codes werken meteen.
 3. Extensies › Apps Script › selecteer alles in `Code.gs`, plak de inhoud van `apps-script/Code-versie-6.gs` en sla op.
-4. Kies bovenin de functie **bijwerken** en klik op Uitvoeren. De sheet krijgt de tabbladen **Zeilen** en **Types**, extra kolommen bij Boten en Meldingen, en de plek Zeilmaker. Bestaande gegevens blijven staan.
+4. Kies bovenin de functie **bijwerken** en klik op Uitvoeren. De sheet krijgt de tabbladen **Zeilen** en **Types**, extra kolommen bij Boten, Meldingen en Locaties, en twee zeilmakers (Friesland en Zeeland). Bestaande gegevens blijven staan.
 5. Implementeren › Implementaties beheren › potloodje › Versie: **Nieuwe versie** › Implementeren. De URL blijft hetzelfde.
 6. Daarna de site: `./naar-live.sh`, controleren, commit en push. `Code.gs` kan dan vervangen worden door versie 6.
 
 ### Wat pas je waar aan
 - **Op de site** (beheercode): boten, motoren, zeilen en ander materiaal toevoegen, gegevens wijzigen, uit de vloot halen, stickers printen, proefgegevens toevoegen of weghalen.
 - **In de sheet**: codes (Instellingen), weekrooster (Weken), onderdelen per type (Onderdelen), levensduur, nieuwprijs en checklist per type (Types), minimumaantallen (Minimum), een foute melding verbergen (Meldingen, kolom `verborgen`).
+- **Nog een zeilmaker**: nieuwe rij in tabblad Locaties met een eigen id, de naam, `extern` bij soort en de regio. De zeilmaker met dezelfde regio als de locatie krijgt op de site de opvallende knop.

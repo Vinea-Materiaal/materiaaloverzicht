@@ -89,7 +89,7 @@
 
   function maak(nu) {
     nu = nu || new Date();
-    const locaties = [{ id: 'HIEM', naam: 'Us Hiem' }, { id: 'STEVEN', naam: 'De Steven' }, { id: 'VIKING', naam: 'De Viking' }, { id: 'WINTER', naam: 'Winterstalling' }, { id: 'ZEILMAKER', naam: 'Zeilmaker', soort: 'extern' }];
+    const locaties = [['HIEM', 'Us Hiem', '', 'Friesland'], ['STEVEN', 'De Steven', '', 'Friesland'], ['VIKING', 'De Viking', '', 'Zeeland'], ['WINTER', 'Winterstalling', '', ''], ['ZM-FRIESLAND', 'Zeilmaker Friesland', 'extern', 'Friesland'], ['ZM-ZEELAND', 'Zeilmaker Zeeland', 'extern', 'Zeeland']].map(l => ({ id: l[0], naam: l[1], soort: l[2], regio: l[3] }));
     const types = TYPES.map(t => ({ type: t[0], categorie: t[1], sectie: t[2], levensduur: t[3], nieuwprijs: t[4], checklist: t[5].split(', ') }));
     Object.keys(ZEIL).forEach(t => ZEIL[t].forEach(z => types.push({ type: t + ' ' + z[0].toLowerCase(), categorie: 'zeil', sectie: '', levensduur: t === 'Optimist' || t === 'Surfset' ? 8 : z[0] === 'Gennaker' ? 8 : 7, nieuwprijs: z[1], checklist: [] })));
     const boten = [], teller = {};
@@ -203,7 +203,7 @@
     const zl = (t, s, n) => 'DEMO-ZEIL-' + t.replace(/\W/g, '').toUpperCase() + '-' + s.slice(0, 2).toUpperCase() + '-' + n;
     const plek = (id) => zeilen.find(z => z.id === id).locatie;
     const verplaats = (id, n, uur, wie, naar, wat, inz) => m({ bootId: id, datum: dagen(n, uur), type: 'verplaatsing', soort: plek(id), actie: naar, naam: wie[0], rol: wie[1], beschrijving: wat || '', inzetbaar: inz || '' });
-    [[zl('RS Feva', 'Fok', 1), 'Doek', 'Fok is gescheurd bij het achterlijk.'], [zl('RS Feva', 'Fok', 2), 'Doek', 'Scheur van 20 cm in het midden.'], [zl('Topaz 16', 'Grootzeil', 5), 'Zeillathoes', 'Hoes van de zeillat is gescheurd.'], [zl('Valk', 'Grootzeil', 4), 'Oog / kous', 'Oog bij de schoothoek is uitgescheurd.']].forEach(([id, ond, wat], i) => { schade(id, 9 - i, 14, [daan, femke, eva, sanne][i], 'kapot', ond, wat, 'nee'); verplaats(id, 7 - i, 18, [femke, femke, daan, sanne][i], 'ZEILMAKER', i === 2 ? 'Meegegeven aan de zeilmaker in Zeeland' : 'Weggebracht naar de zeilmaker', 'nee'); });
+    [[zl('RS Feva', 'Fok', 1), 'Doek', 'Fok is gescheurd bij het achterlijk.'], [zl('RS Feva', 'Fok', 2), 'Doek', 'Scheur van 20 cm in het midden.'], [zl('Topaz 16', 'Grootzeil', 5), 'Zeillathoes', 'Hoes van de zeillat is gescheurd.'], [zl('Valk', 'Grootzeil', 4), 'Oog / kous', 'Oog bij de schoothoek is uitgescheurd.']].forEach(([id, ond, wat], i) => { schade(id, 9 - i, 14, [daan, femke, eva, sanne][i], 'kapot', ond, wat, 'nee'); verplaats(id, 7 - i, 18, [femke, femke, daan, sanne][i], plek(id) === 'VIKING' ? 'ZM-ZEELAND' : 'ZM-FRIESLAND', 'Weggebracht naar de zeilmaker', 'nee'); });
     schade(zl('Topaz Tres', 'Grootzeil', 2), 4, 13, lotte, 'werkt slecht', 'Pees / voorlijk', 'Lichte schade aan de pees boven.', 'ja');
     schade(zl('Dart 16', 'Grootzeil', 1), 3, 12, daan, 'ontbreekt', 'Zeillat', 'Mist de bovenste twee zeillatten.', 'ja');
     schade(zl('Laser Pico', 'Grootzeil', 9), 2, 11, thijs, 'kapot', 'Doek', 'Scheur in het zeil bij de mast.', 'nee');

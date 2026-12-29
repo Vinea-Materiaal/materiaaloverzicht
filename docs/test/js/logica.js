@@ -6,7 +6,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
 
-  const ZEILMAKER = 'ZEILMAKER';
+  const ZEILMAKER = 'ZEILMAKER';   // het scherm met alle zeilmakers samen; de zeilmakers zelf zijn locaties met soort 'extern'
   const CATEGORIE = {
     boot: { een: 'Boot', meer: 'Boten', lid: 'de boot', icoon: 'boot' },
     motorboot: { een: 'Motorboot', meer: 'Motorboten', lid: 'de motorboot', icoon: 'schip' },
@@ -102,7 +102,7 @@
     D.boten.forEach(b => { b.categorie = categorieVan(b); per.set(b.id, { b, ms: [] }); });
     const opVolgorde = D.meldingen.map((m, i) => [m, i]).sort((x, y) => x[0].datum < y[0].datum ? -1 : x[0].datum > y[0].datum ? 1 : x[1] - y[1]);
     opVolgorde.forEach(([m]) => { if (m.type === 'intrekking' || weg.has(m.id)) return; const p = per.get(m.bootId); if (p) p.ms.push(m); });
-    const loc = new Set(D.locaties.map(l => l.id));
+    const loc = new Set(D.locaties.map(l => l.id)), makers = new Set(D.locaties.filter(l => l.soort === 'extern').map(l => l.id));
     per.forEach(p => {
       const g = new Map(); let oordeel = null, laatstePlek = null, vorigePlek = null, gezien = null;
       // Eerst alle schades: de sheet rondt tijden af, dus een reparatie van hetzelfde moment kan er net vóór staan
@@ -110,7 +110,7 @@
       p.ms.forEach(m => {
         if (m.type === 'reparatie') (m.refs || []).forEach(r => { const x = g.get(r); if (!x) return; x.staat = m.oplossing === 'definitief' ? 'gerepareerd' : m.oplossing; x.laatste = m; });
         if (m.type === 'klus') (m.refs || []).forEach(r => { const x = g.get(r); if (!x) return; x.klus[m.actie] = m; if (m.actie === 'teruggegeven') delete x.klus.opgepakt; if (m.actie === 'opgepakt') delete x.klus.teruggegeven; });
-        if (m.type === 'verplaatsing' && loc.has(m.actie)) { vorigePlek = laatstePlek ? laatstePlek.actie : (p.b.thuis || p.b.locatie); laatstePlek = m; }
+        if (m.type === 'verplaatsing' && loc.has(m.actie)) { const van = laatstePlek ? laatstePlek.actie : (p.b.thuis || p.b.locatie); if (!makers.has(van)) vorigePlek = van; laatstePlek = m; }   // de zeilmaker telt niet als vorige plek
         if (m.inzetbaar === 'ja' || m.inzetbaar === 'nee') oordeel = m;
         if (['schade', 'reparatie', 'controle'].includes(m.type)) gezien = m;
       });
@@ -123,9 +123,10 @@
       p.oordeel = oordeel;
       p.gezien = gezien;
       p.dezeWeek = p.ms.some(m => ['schade', 'reparatie', 'controle'].includes(m.type) && (m.week || weekLabel(m.datum, D.weken)) === weekNu);
-      p.status = b.locatie === ZEILMAKER ? 'maker' : !oordeel ? 'onb' : oordeel.inzetbaar === 'nee' ? 'nee' : p.open.length ? 'let' : 'ja';
+      p.maker = makers.has(b.locatie);
+      p.status = p.maker ? 'maker' : !oordeel ? 'onb' : oordeel.inzetbaar === 'nee' ? 'nee' : p.open.length ? 'let' : 'ja';
     });
-    D.per = per; D.weekNu = weekNu;
+    D.per = per; D.weekNu = weekNu; D.makers = makers;
     return D;
   }
 
@@ -139,7 +140,7 @@
   };
   function klusgroep(D, g) {
     const p = D.per.get(g.m.bootId);
-    if (g.klus.besteld || p.b.locatie === ZEILMAKER) return 'wacht';
+    if (g.klus.besteld || p.maker) return 'wacht';
     if (p.status === 'nee' && (g.staat !== 'tijdelijk' || p.open.every(x => x.staat === 'tijdelijk'))) return 'stil';
     if (g.staat === 'tijdelijk') return 'tijdelijk';
     return 'vaart';
@@ -149,7 +150,7 @@
     const uit = [];
     D.per.forEach(p => {
       if (!inVloot(p.b)) return;
-      if (filter.loc && p.b.locatie !== filter.loc && !(p.b.locatie === ZEILMAKER && p.vorigePlek === filter.loc)) return;
+      if (filter.loc && p.b.locatie !== filter.loc && !(p.maker && p.vorigePlek === filter.loc)) return;
       if (filter.cat && p.b.categorie !== filter.cat) return;
       p.open.forEach(g => uit.push(Object.assign({ groep: klusgroep(D, g), b: p.b }, g)));
     });
