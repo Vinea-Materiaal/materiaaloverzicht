@@ -178,6 +178,7 @@
         ${form ? '<p class="stil">Je telefoon onthoudt je naam en code. Je naam komt bij je meldingen te staan, zodat anderen weten wie ze kunnen vragen.</p>' : ''}
       </form>
       ${n ? `<section class="blok"><h2>Toegang op deze telefoon</h2><p>Je bent ingelogd met de ${CODENAAM[n]}.</p><div class="knoppen">${form ? '' : `<a class="knop licht" href="#/ik?code=1&terug=${encodeURIComponent(terug)}">Andere code invullen</a>`}<button type="button" class="knop licht" data-doe="wissel">Iemand anders gebruikt deze telefoon</button><button type="button" class="knop licht roodtekst" data-doe="uitloggen">${ico('uit')}Uitloggen</button></div><p class="stil">Uitloggen wist je naam en de code op deze telefoon. Meldingen blijven bewaard.</p></section>` : ''}
+      <p class="stil versie">Versie ${(($('script[src*="app.js"]') || {}).src || '').split('v=')[1] || '?'} van de site${navigator.serviceWorker && navigator.serviceWorker.controller ? ', opent ook zonder bereik' : ''}.</p>
     </main>`;
     toonStand();
     const f = $('#inlog'), er = $('.fouttekst', f), bt = $('button[type=submit]', f);
@@ -256,7 +257,7 @@
       <h3>${esc(m.onderdeel || 'Onderdeel onbekend')} <span>${esc(klein(L.SOORTEN[m.soort] || 'gebrek'))}</span></h3>
       ${m.beschrijving ? `<p>${esc(m.beschrijving)}</p>` : ''}
       ${m.foto ? `<button type="button" class="foto" data-doe="foto"><img src="${esc(m.foto)}" alt="Foto bij de melding" loading="lazy"></button>` : ''}
-      ${o.boot ? '' : `<p class="wie">${wie(m)}, ${geleden(m.datum)}${m._wacht ? ', wordt verstuurd' : ''}</p>`}
+      ${o.boot ? '' : `<p class="wie">${wie(m)}, ${geleden(m.datum)}${m._wacht ? '<span class="wv">, wordt verstuurd</span>' : ''}</p>`}
       ${x.join('')}${o.knoppen || ''}</article>`;
   }
   function gebeurtenis(p, m) {
@@ -271,7 +272,7 @@
     else { t = ({ besteld: 'Onderdeel besteld: ', opgepakt: 'Klus opgepakt: ', teruggegeven: 'Klus teruggegeven: ' }[m.actie] || 'Klus: ') + bij(); k = 'g-klus'; i = { besteld: 'pakket', opgepakt: 'hand', teruggegeven: 'terug' }[m.actie] || 'sleutel'; }
     const mag = !['beheer'].includes(m.type) && ((ikBen(m) && dagenGeleden(m.datum) <= 2) || (klus() && dagenGeleden(m.datum) <= 14));
     return `<li class="gb ${k}${m._wacht ? ' wacht' : ''}">${ico(i)}<div><b>${esc(t)}</b>${m.beschrijving ? `<p>${esc(m.beschrijving)}</p>` : ''}${m.foto ? `<button type="button" class="foto" data-doe="foto"><img src="${esc(m.foto)}" alt="Foto" loading="lazy"></button>` : ''}
-      <small>${wie(m)}, ${dag(m.datum)}${m.inzetbaar ? (m.inzetbaar === 'ja' ? ', inzetbaar' : ', niet inzetbaar') : ''}${klus() && L.getal(m.kosten) ? ', ' + euro(L.getal(m.kosten)) : ''}${m._wacht ? ', wordt verstuurd' : ''}</small>${mag ? `<button type="button" class="link klein" data-doe="intrek" data-id="${esc(m.id)}" data-boot="${esc(b.id)}">Klopt niet, intrekken</button>` : ''}</div></li>`;
+      <small>${wie(m)}, ${dag(m.datum)}${m.inzetbaar ? (m.inzetbaar === 'ja' ? ', inzetbaar' : ', niet inzetbaar') : ''}${klus() && L.getal(m.kosten) ? ', ' + euro(L.getal(m.kosten)) : ''}${m._wacht ? '<span class="wv">, wordt verstuurd</span>' : ''}</small>${mag ? `<button type="button" class="link klein" data-doe="intrek" data-id="${esc(m.id)}" data-boot="${esc(b.id)}">Klopt niet, intrekken</button>` : ''}</div></li>`;
   }
   function geschiedenis(p, alles) {
     const ms = p.ms.slice().reverse(), toon = alles ? ms : ms.slice(0, 6), g = groepeer(toon, wk);
@@ -924,20 +925,33 @@
   });
   window.addEventListener('scroll', () => { hoogte[location.hash || '#/'] = window.scrollY; }, { passive: true });
 
-  // Nieuwe gegevens ophalen op de achtergrond. Niet hertekenen terwijl iemand iets invult of zoekt.
+  // Het scherm bijwerken met nieuwe gegevens. Niet terwijl iemand iets invult, zoekt of net op een knop drukt.
+  let vinger = 0;
+  document.addEventListener('pointerdown', () => { vinger = Date.now(); }, { passive: true });
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { vinger = 0; }, { passive: true }));
+  function bijwerken() {
+    if (Date.now() - vinger < 1500) { setTimeout(bijwerken, 250); return; }
+    const z = $('.zoek input'), a = document.activeElement;
+    if (!FORMULIER.test(location.hash) && !$('dialog[open]') && !(z && z.value) && !(a && a.matches('main input:not([type=checkbox]), main select, main textarea'))) teken(true);
+  }
+
+  // Nieuwe gegevens ophalen op de achtergrond
   let haalt = false;
   async function ververs() {
     if (haalt || !niveau()) return; haalt = true;
     try {
-      const d = await Api.ververs(); D = d;
-      const zoekt = $('.zoek input'); if (!FORMULIER.test(location.hash) && !$('dialog[open]') && !(zoekt && (zoekt.value || document.activeElement === zoekt))) teken(true);
+      D = await Api.ververs(); bijwerken();
     } catch (e) {
       if (e.toegang) { D = null; Api.wis(Api.K.toegang); if (!/^#\/ik/.test(location.hash)) location.replace('#/ik?veranderd=1&terug=' + encodeURIComponent(location.hash || '#/')); }
       else if (e.uitleg && !D) app.innerHTML = `<main class="welkom"><p>${esc(e.message)}</p></main>`;
       else throw e;
     } finally { haalt = false; }
   }
-  Api.naVersturen.push(() => { if (Api.LIVE) setTimeout(() => ververs().catch(() => { }), 800); });
+  Api.naVersturen.push(() => {
+    D = Api.gegevens() || D;
+    if (!Api.stand().wacht) { $$('.wv').forEach(e => e.remove()); $$('.gb.wacht').forEach(e => e.classList.remove('wacht')); }
+    if (Api.LIVE) setTimeout(() => ververs().catch(() => { }), 800);
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Api.ouder(60)) ververs().catch(() => { }); });
 
   (async function start() {

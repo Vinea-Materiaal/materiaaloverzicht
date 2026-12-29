@@ -29,6 +29,7 @@ def zonder_bereik(b, map_):
         T.ok('Zonder bereik opent een gescande code gewoon', '/boot/HIEM-VALK-058' in pg.url and '058' in pg.inner_text('main'), pg.url)
         schade(pg, 'HIEM-VALK-058', 'zonder bereik gemeld'); T.ok('Zonder bereik schade melden', 'Geen verbinding' in pg.inner_text('#berichten') and 'zonder bereik gemeld' not in melding())
         c.set_offline(False); pg.wait_for_timeout(2500); T.ok('Bereik terug: melding vanzelf in de sheet', melding().count('zonder bereik gemeld') == 1)
+        pg.evaluate("location.hash='#/ik'"); pg.wait_for_timeout(300); T.ok('Scherm Wie ben je: versie, en opent ook zonder bereik', 'opent ook zonder bereik' in pg.inner_text('.versie') and '?' not in pg.inner_text('.versie'), pg.inner_text('.versie'))
         nieuwe_versie = lambda n: subprocess.run([os.path.join(map_, 'versie.sh'), n], capture_output=True, check=True)
         nieuwe_versie('901'); pg.goto(U + '#/'); pg.reload(); pg.wait_for_timeout(3000)
         T.ok('Nieuwe versie van de site laadt vanzelf', '?v=901' in pg.content() and pg.evaluate("async()=>(await caches.keys()).length") == 1)
