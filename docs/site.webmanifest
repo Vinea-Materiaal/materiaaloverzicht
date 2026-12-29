@@ -1,2 +1,2 @@
-{ "name": "Materiaaloverzicht Vinea", "short_name": "Materiaal", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#f3f7f7", "theme_color": "#0c5a61", "lang": "nl",
+{ "name": "Materiaaloverzicht Vinea", "short_name": "Materiaal", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#f5f8f8", "theme_color": "#0b7a80", "lang": "nl",
   "icons": [ { "src": "img/icoon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "img/icoon-512.png", "sizes": "512x512", "type": "image/png" } ] }

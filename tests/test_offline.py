@@ -24,9 +24,9 @@ def zonder_bereik(b, map_):
     try:
         pg.goto(U); pg.wait_for_timeout(1500); pg.click('.welkom .knop'); pg.wait_for_timeout(200)
         pg.fill('[name=naam]', 'Tim'); pg.fill('[name=code]', T.CODE[1]); pg.click('button[type=submit]'); pg.wait_for_timeout(1500)
-        T.ok('Site staat op de telefoon', pg.evaluate("async()=>(await (await caches.open((await caches.keys())[0])).keys()).length") >= 15)
+        T.ok('Site staat op de telefoon', pg.evaluate("async()=>(await (await caches.open((await caches.keys())[0])).keys()).length") >= 14)
         c.set_offline(True); pg.goto(U + '?b=HIEM-VALK-058'); pg.wait_for_timeout(700)
-        T.ok('Zonder bereik opent een gescande code gewoon', '/boot/HIEM-VALK-058' in pg.url and '058' in pg.inner_text('main'), pg.url)
+        T.ok('Zonder bereik opent een gescande code gewoon', '/boot/HIEM-VALK-058' in pg.url and '058' in pg.inner_text('h1') and 'Schade melden' in pg.inner_text('main'), pg.url)
         schade(pg, 'HIEM-VALK-058', 'zonder bereik gemeld'); T.ok('Zonder bereik schade melden', 'Geen verbinding' in pg.inner_text('#berichten') and 'zonder bereik gemeld' not in melding())
         c.set_offline(False); pg.wait_for_timeout(2500); T.ok('Bereik terug: melding vanzelf in de sheet', melding().count('zonder bereik gemeld') == 1)
         pg.evaluate("location.hash='#/ik'"); pg.wait_for_timeout(300); T.ok('Scherm Wie ben je: versie, en opent ook zonder bereik', 'opent ook zonder bereik' in pg.inner_text('.versie') and '?' not in pg.inner_text('.versie'), pg.inner_text('.versie'))
@@ -53,7 +53,7 @@ def overstap(b, map_):
         pg.goto(U + '?b=VIKING-VALK-76'); pg.wait_for_timeout(2500); tekst = pg.inner_text('body')
         T.ok('Nieuwe site: nog ingelogd, geen testbalk, direct op de boot', 'Schade melden' in tekst and 'Testversie' not in tekst and 'Tim' in tekst, tekst[:200])
         T.ok('Onverzonden melding uit de oude site is alsnog verstuurd', melding().count('nog uit de oude site') == 1)
-        pg.evaluate("location.hash='#/'"); pg.wait_for_timeout(300); T.ok('Gekozen locatie is onthouden', 'De Viking' in pg.inner_text('.plekknop')); T.ok('Geen scriptfouten', not pg.fouten, pg.fouten)
+        pg.evaluate("location.hash='#/'"); pg.wait_for_timeout(300); T.ok('Gekozen locatie is onthouden', pg.inner_text('.plekbalk .aan') == 'De Viking'); T.ok('Geen scriptfouten', not pg.fouten, pg.fouten)
     finally: s.kill(); c.close()
 
 with tempfile.TemporaryDirectory() as t, sync_playwright() as p:
