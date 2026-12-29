@@ -89,7 +89,7 @@
 
   function maak(nu) {
     nu = nu || new Date();
-    const locaties = [['HIEM', 'Us Hiem', '', 'Friesland'], ['STEVEN', 'De Steven', '', 'Friesland'], ['VIKING', 'De Viking', '', 'Zeeland'], ['WINTER', 'Winterstalling', '', ''], ['ZM-FRIESLAND', 'Zeilmaker Friesland', 'extern', 'Friesland'], ['ZM-ZEELAND', 'Zeilmaker Zeeland', 'extern', 'Zeeland']].map(l => ({ id: l[0], naam: l[1], soort: l[2], regio: l[3] }));
+    const locaties = [['HIEM', 'Us Hiem', '', 'Friesland'], ['STEVEN', 'De Steven', '', 'Friesland'], ['VIKING', 'De Viking', '', 'Zeeland'], ['WINTER', 'Kerkhof', '', ''], ['ZM-FRIESLAND', 'Zeilmaker Friesland', 'extern', 'Friesland'], ['ZM-ZEELAND', 'Zeilmaker Zeeland', 'extern', 'Zeeland']].map(l => ({ id: l[0], naam: l[1], soort: l[2], regio: l[3] }));
     const types = TYPES.map(t => ({ type: t[0], categorie: t[1], sectie: t[2], levensduur: t[3], nieuwprijs: t[4], checklist: t[5].split(', ') }));
     Object.keys(ZEIL).forEach(t => ZEIL[t].forEach(z => types.push({ type: t + ' ' + z[0].toLowerCase(), categorie: 'zeil', sectie: '', levensduur: t === 'Optimist' || t === 'Surfset' ? 8 : z[0] === 'Gennaker' ? 8 : 7, nieuwprijs: z[1], checklist: [] })));
     const boten = [], teller = {};

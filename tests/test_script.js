@@ -6,14 +6,14 @@ let goed=0,fout=0; const ok=(n,c,x)=>{ c?goed++:fout++; console.log((c?'OK   ':'
 const oud=maak(OUD); oud.run('installeer'); oud.ss.getSheetByName('Instellingen').d.forEach(r=>{const c={instructeurscode:'test-1',kadercode:'test-2',kluscode:'test-3',beheercode:'test-4'}[r[0]]; if(c) r[1]=c;});
 const src=require('fs').readFileSync(OUD,'utf8'), seed=JSON.parse(src.match(/const SEED = (\{.*\});/)[1]);
 oud.ss.getSheetByName('Boten').d=[['id','type','nummer','locatie','sectie','status']].concat(seed.boten.map(r=>r.slice()));
-oud.ss.getSheetByName('Locaties').d.push(['WINTER','Winterstalling']);
+oud.ss.getSheetByName('Locaties').d.push(['WINTER','Kerkhof']);
 oud.post({actie:'meldingen',code:'test-3',meldingen:[{id:'x1',bootId:'HIEM-VALK-054',type:'schade',naam:'Tim',rol:'HI',soort:'kapot',onderdeel:'Romp',beschrijving:'gat',inzetbaar:'nee',refs:[],datum:'2026-12-01T10:00:00Z'},{id:'x2',bootId:'HIEM-VALK-055',type:'verplaatsing',soort:'HIEM',actie:'STEVEN',naam:'Tim',rol:'HI',refs:[],datum:'2026-12-02T10:00:00Z'}]});
 const voor=JSON.stringify(oud.ss.sheets.map(s=>[s.naam,s.d]));
 // 2. versie 6 op dezelfde sheet
 const g=maak(NIEUW,{ss:oud.ss});
 console.log(g.run('bijwerken'));
 const kop=(t)=>g.tab(t)[0].join(','); ok('Boten heeft nieuwe kolommen achteraan',kop('Boten').startsWith('id,type,nummer,locatie,sectie,status,categorie,bouwjaar'),kop('Boten')); ok('Meldingen heeft kolom kosten',kop('Meldingen').endsWith('verborgen,kosten'));
-ok('Boten onveranderd',g.tab('Boten').length===169&&g.tab('Boten')[1][2]==='001',g.tab('Boten')[1]); const lt=()=>g.tab('Locaties').slice(1).map(r=>r.join('/')).join(' | '); ok('Twee zeilmakers toegevoegd, regio ingevuld, locaties blijven staan',lt()==='HIEM/Us Hiem//Friesland | STEVEN/De Steven//Friesland | VIKING/De Viking//Zeeland | WINTER/Winterstalling// | ZM-FRIESLAND/Zeilmaker Friesland/extern/Friesland | ZM-ZEELAND/Zeilmaker Zeeland/extern/Zeeland',lt());
+ok('Boten onveranderd',g.tab('Boten').length===169&&g.tab('Boten')[1][2]==='001',g.tab('Boten')[1]); const lt=()=>g.tab('Locaties').slice(1).map(r=>r.join('/')).join(' | '); ok('Twee zeilmakers toegevoegd, regio ingevuld, locaties blijven staan',lt()==='HIEM/Us Hiem//Friesland | STEVEN/De Steven//Friesland | VIKING/De Viking//Zeeland | WINTER/Kerkhof// | ZM-FRIESLAND/Zeilmaker Friesland/extern/Friesland | ZM-ZEELAND/Zeilmaker Zeeland/extern/Zeeland',lt());
 ok('Types gevuld',g.tab('Types').length===55,g.tab('Types').length); const n1=g.tab('Onderdelen').length; g.run('bijwerken'); ok('Nog een keer bijwerken verandert niets',g.tab('Onderdelen').length===n1&&g.tab('Types').length===55&&g.tab('Locaties').length===7);
 // 3. toegang
 ok('Zonder code niets',g.post({actie:'alles'}).code==='toegang'); ok('Codes blijven werken',['test-1','test-2','test-3','test-4'].map(c=>g.post({actie:'check',code:c}).niveau).join()==='1,2,3,4');

@@ -34,7 +34,7 @@ const FOTOMAP = 'Materiaaloverzicht foto\'s';
 // Een zeilmaker is een locatie met soort "extern": daar kunnen alleen zeilen heen. Nog een zeilmaker? Voeg een rij toe in
 // tabblad Locaties. De zeilmaker met dezelfde regio als de locatie krijgt op de site de opvallende knop.
 const LOCATIES_START = [
-  ['HIEM', 'Us Hiem', '', 'Friesland'], ['STEVEN', 'De Steven', '', 'Friesland'], ['VIKING', 'De Viking', '', 'Zeeland'], ['WINTER', 'Winterstalling', '', ''],
+  ['HIEM', 'Us Hiem', '', 'Friesland'], ['STEVEN', 'De Steven', '', 'Friesland'], ['VIKING', 'De Viking', '', 'Zeeland'], ['WINTER', 'Kerkhof', '', ''],
   ['ZM-FRIESLAND', 'Zeilmaker Friesland', 'extern', 'Friesland'], ['ZM-ZEELAND', 'Zeilmaker Zeeland', 'extern', 'Zeeland']
 ];
 
