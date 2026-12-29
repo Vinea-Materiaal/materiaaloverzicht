@@ -4,7 +4,7 @@ Mobiele website om per boot, motor en zeil schade, reparaties en controles te me
 
 - `docs/`: de live site, https://vinea-materiaal.nl (statisch, GitHub Pages, geen build-stap).
 - `docs/test/`: de testversie, https://vinea-materiaal.nl/test/. Verzonnen gegevens, en wat je doet blijft op je eigen apparaat. Nieuwe dingen komen eerst hier.
-- `apps-script/Code.gs`: het script dat nu achter de Google Sheet draait (versie 4). `Code-versie-6.gs` hoort bij de testversie.
+- `apps-script/Code.gs`: het script achter de Google Sheet (versie 6, live sinds 29 december 2026).
 - `INSTALLATIE.md`: stappenplannen voor de Google Sheet en het script.
 - `versie.sh`: nieuw versienummer voor de testversie, nodig bij elke wijziging. `naar-live.sh`: zet de testversie op de live site.
 - `tests/`: automatische tests.

@@ -5,7 +5,7 @@ import test_site as T
 from playwright.sync_api import sync_playwright
 
 T.POORT = 8205; T.U = f'http://localhost:{T.POORT}/'; T.CODE = [None, 'test-1', 'test-2', 'test-3', 'test-4']
-U = T.U; SCRIPT = os.path.join(T.REPO, 'apps-script', 'Code-versie-6.gs')
+U = T.U; SCRIPT = os.path.join(T.REPO, 'apps-script', 'Code.gs')
 melding = lambda: [r[9] for r in T.ctl(tab='Meldingen')['tab'][1:]]
 
 def server(map_):

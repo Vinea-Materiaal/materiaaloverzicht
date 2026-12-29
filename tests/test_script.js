@@ -1,6 +1,6 @@
 // Test het script voor de Google Sheet in een nagebootste omgeving. Gebruik: node tests/test_script.js
 const path=require('path'), {maak}=require('./gas.js'), R=path.join(__dirname,'..')+'/';
-const NIEUW=R+'apps-script/Code-versie-6.gs', OUD=R+'apps-script/Code.gs';
+const NIEUW=R+'apps-script/Code.gs', OUD=R+'tests/script-versie-4.gs';
 let goed=0,fout=0; const ok=(n,c,x)=>{ c?goed++:fout++; console.log((c?'OK   ':'FOUT ')+n+(x!==undefined&&!c?'  '+JSON.stringify(x).slice(0,300):'')); };
 // 1. beginsituatie = de sheet zoals hij nu is (versie 4), met de nummers als tekst
 const oud=maak(OUD); oud.run('installeer'); oud.ss.getSheetByName('Instellingen').d.forEach(r=>{const c={instructeurscode:'test-1',kadercode:'test-2',kluscode:'test-3',beheercode:'test-4'}[r[0]]; if(c) r[1]=c;});

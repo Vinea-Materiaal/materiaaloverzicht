@@ -1,909 +1,990 @@
+// Materiaaloverzicht · schermen
 (function () {
   'use strict';
-  const $ = (s, el) => (el || document).querySelector(s);
-  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const L = window.Logica, $ = (s, el) => (el || document).querySelector(s), $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const app = $('#app');
+  const app = $('#app'), ico = window.ico, cfg = window.APP_CONFIG || {}, TEST = !Api.LIVE;
+  let D = null;   // alle gegevens, met per item de berekende status (D.per)
 
-  let D = null;           // alle gegevens
+  // ---------- gebruiker en toegang ----------
   const ROLLEN = ['Instructeur', 'Schipper', 'Zeilcoach', 'HI', 'Kluscommissie', 'Beheerder'];
-  const SOORTEN = { ontbreekt: 'Ontbreekt', kapot: 'Kapot', 'werkt slecht': 'Werkt slecht' };
-  const OPLOSSING = { definitief: 'Definitief gerepareerd', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Lukt niet: onderdeel nodig' };
-  const STAAT = { open: 'Open', tijdelijk: 'Tijdelijk opgelost', onderdeel: 'Onderdeel nodig', gerepareerd: 'Gerepareerd' };
-
-  // ---------- gebruiker ----------
-  function user() { try { return JSON.parse(localStorage.getItem('vm_user')) || memUser; } catch (e) { return memUser; } }
-  let memUser = null;
-  function clearUser() { memUser = null; try { localStorage.removeItem('vm_user'); } catch (e) { } }
-  function setUser(u) { memUser = u; try { localStorage.setItem('vm_user', JSON.stringify(u)); } catch (e) { } }
-
-  // ---------- toegang kluscommissie en beheer ----------
-  // Eenvoudige drempel: een gedeelde code, onthouden op dit apparaat.
-  // Toegang: { code, niveau } op dit apparaat. Het script controleert de code (en bij klussen/verplaatsen opnieuw).
-  function toegang() { try { return JSON.parse(localStorage.getItem('vm_toegang')) || null; } catch (e) { return null; } }
-  // 0 = geen toegang, 1 = instructeur, 2 = kader, 3 = klus, 4 = beheer
-  function niveau() { const t = toegang(); return t && t.v === 4 ? t.niveau || 0 : 0; }
-  const code = () => (toegang() || {}).code || '';
-  function geenToegang() { try { localStorage.removeItem('vm_toegang'); } catch (e) { } toast('De toegangscode klopt niet meer. Vul hem opnieuw in.'); location.hash = '#/ik?terug=' + encodeURIComponent(location.hash); }
+  const ROL_NIVEAU = { Instructeur: 1, Schipper: 2, Zeilcoach: 2, HI: 3, Kluscommissie: 3, Beheerder: 4 };
+  const CODENAAM = ['', 'instructeurscode', 'kadercode', 'kluscode', 'beheercode'];
+  const user = () => Api.lees(Api.P + 'user');
+  const toegang = () => Api.lees(Api.K.toegang);
+  const niveau = () => { const t = toegang(); return t && t.v === 4 ? t.niveau || 0 : 0; };
   const kader = () => niveau() >= 2, klus = () => niveau() >= 3, beheer = () => niveau() >= 4;
-  const CODENAAM = ['', 'de instructeurscode', 'de kadercode', 'de kluscode', 'de beheercode'];
-  const NIVNAAM = ['geen', 'instructeur', 'kader (overzicht)', 'kluscommissie (klussen)', 'beheer'];
-  // Controleert een code: geeft niveau 0/1/2 terug, gooit een fout bij geen verbinding.
-  async function codeNiveau(c) { return (await Api.check(c)) || 0; }
-  function bewaarToegang(c, n) { try { localStorage.setItem('vm_toegang', JSON.stringify({ code: c, niveau: n, v: 4 })); localStorage.removeItem('vm_beheer'); } catch (err) { } }
-  // Welke rol welke code nodig heeft (1 instructeurscode, 2 kadercode, 3 kluscode, 4 beheercode)
-  const ROL_NIVEAU = { Instructeur: 1, Anders: 1, Schipper: 2, Zeilcoach: 2, HI: 3, Kluscommissie: 3, Beheerder: 4 };
-  const rolNiveau = (rollen) => rollen.reduce((m, r) => Math.max(m, ROL_NIVEAU[r] || 1), 1);
-  const opsom = (l) => l.length > 1 ? l.slice(0, -1).join(', ') + ' en ' + l[l.length - 1] : l[0];
-  // Pop-up voor de toegangscode. Geeft {niveau, alleenInstructeur} terug, of null (annuleren).
-  function codeVraag(nodig, rollen) {
-    return new Promise((res) => {
-      const o = document.createElement('div'); o.className = 'modal';
-      o.innerHTML = `<form class="mbox"><b>Toegangscode</b><p class="cv-tekst"></p>
-        <input type="password" name="code" autocomplete="off" required placeholder="Toegangscode">
-        <div class="err hidden"></div>
-        <div class="mrow"><button type="button" class="btn ghost" data-x>Annuleren</button><button class="btn" type="submit">Openen</button></div>
-        <button type="button" class="linkbtn" data-i>Alleen de instructeurscode? Verder als instructeur</button></form>`;
-      document.body.appendChild(o);
-      const inp = $('input', o), er = $('.err', o), bt = $('button[type=submit]', o), li = $('[data-i]', o);
-      let alleenInstr = false;
-      const tekst = () => {
-        $('.cv-tekst', o).textContent = 'Vul ' + CODENAAM[nodig] + ' in' + (alleenInstr ? ' om als instructeur verder te gaan.' : ' voor de rol' + (rollen.length > 1 ? 'len ' : ' ') + opsom(rollen) + '.') + ' Je telefoon onthoudt hem.';
-        li.classList.toggle('hidden', nodig <= 1);
-      };
-      tekst(); inp.focus();
-      const fout = (t) => { er.textContent = t; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; };
-      $('[data-x]', o).onclick = () => { o.remove(); res(null); };
-      li.onclick = () => {
-        alleenInstr = true; nodig = 1; er.classList.add('hidden');
-        if (niveau() >= 1) { o.remove(); return res({ niveau: niveau(), alleenInstructeur: true }); }
-        tekst(); inp.value = ''; inp.focus();
-      };
-      $('form', o).onsubmit = async (e) => {
-        e.preventDefault();
-        const c = inp.value.trim(); if (!c) return;
-        bt.disabled = true; bt.textContent = 'Controleren…';
-        let n;
-        try { n = await codeNiveau(c); } catch (err) { return fout('Geen verbinding. Probeer het opnieuw.'); }
-        if (!n) return fout('Deze code klopt niet.');
-        if (n < nodig) return fout('Deze code hoort bij een andere rol. Voor ' + opsom(rollen) + ' heb je ' + CODENAAM[nodig] + ' nodig.');
-        bewaarToegang(c, n); o.remove(); res({ niveau: n, alleenInstructeur: alleenInstr });
-      };
-    });
-  }
-  // ---------- welkom (zonder code) ----------
-  function scrWelkom(terug) {
-    app.innerHTML = `<main class="welkom"><img class="wk-logo" src="img/vinea-logo.svg" alt="Vinea">
-      <h1>Welkom op de materiaalbeheersite van Vinea Zeilscholen</h1>
-      <p>Hier houden instructeurs en staf van Vinea bij hoe het met de boten en het materiaal gaat.</p>
-      <a class="btn" href="#/ik?terug=${encodeURIComponent(terug || '#/')}">Ik ben instructeur of staf bij Vinea</a>
-      <p class="meta">Ben je cursist, ouder of bezoeker? Dan hoef je hier niets te doen. Zie je schade aan een boot, meld het dan aan een instructeur.</p></main>`;
-  }
-  function scrCode(q) {
-    const terug = q.get('terug') || '#/klussen';
-    app.innerHTML = header('Toegang', 'Hogere toegangscode', '#/') + `<main><form class="form">
-      <p>Voor deze pagina heb je een hogere toegangscode nodig. Het overzicht is voor schippers en zeilcoaches (kadercode), de klussenlijst en het verplaatsen van boten voor de hoofdinstructeur en de kluscommissie (kluscode), en het beheer voor de beheerder (beheercode). Je telefoon onthoudt de code.</p>
-      <label class="fld">Toegangscode<input name="code" type="password" autocomplete="off" required></label>
-      <div class="err hidden"></div><button class="btn" type="submit">Openen</button>
-      <p class="meta">Een bootcontrole of schademelding doen kan met de instructeurscode, via de pagina van de boot.</p></form></main>` + nav('');
-    $('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const c = new FormData(e.target).get('code').trim(), er = $('.err'), bt = $('button[type=submit]', e.target);
-      bt.disabled = true; bt.textContent = 'Controleren…';
-      let n = 0;
-      try { n = await codeNiveau(c); } catch (err) { er.textContent = 'Geen verbinding. Probeer het opnieuw.'; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; return; }
-      if (!n) { er.textContent = 'Deze code klopt niet.'; er.classList.remove('hidden'); bt.disabled = false; bt.textContent = 'Openen'; return; }
-      bewaarToegang(c, n);
-      if (!D) { try { await herlaad(); } catch (err) { } }
-      location.hash = terug;
-    });
-  }
+  const wieIk = () => { const u = user() || { naam: 'Onbekend', rol: '' }; return { naam: u.naam, rol: u.rol }; };
+  const ikBen = (m) => !!user() && m.naam.trim().toLowerCase() === user().naam.trim().toLowerCase();
 
-  // ---------- tijd en weken ----------
-  const DAGEN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'];
-  const MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
-  function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-  function isoWeek(d) {
-    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-    const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
-    const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
-    return { w: Math.ceil(((t - y0) / 86400000 + 1) / 7), y: t.getUTCFullYear() };
-  }
-  function weekLabel(date) {
-    const d = new Date(date), s = ymd(d);
-    const w = (D && D.weken || []).find(x => s >= x.van && s <= x.tot);
-    if (w) return w.label;
-    const iw = isoWeek(d);
-    return 'Week ' + iw.w + " '" + String(iw.y).slice(2);
-  }
-  function dag(date) { const d = new Date(date); return DAGEN[d.getDay()] + ' ' + d.getDate() + ' ' + MAANDEN[d.getMonth()]; }
-  function tijd(date) { const d = new Date(date); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
-  const nuWeek = () => weekLabel(new Date());
-  const wk = (m) => m.week || weekLabel(m.datum);   // week waar de melding over gaat
-  function weekKey(label) {   // om weken op volgorde te zetten
-    const r = (D.weken || []).find(x => x.label === label); if (r) return r.van;
-    const mm = /^Week (\d+) '(\d\d)$/.exec(label || ''); if (!mm) return '';
-    const y = 2000 + +mm[2], w = +mm[1], j4 = new Date(Date.UTC(y, 0, 4)), dow = j4.getUTCDay() || 7;
-    const ma = new Date(j4); ma.setUTCDate(j4.getUTCDate() - dow + 1 + (w - 1) * 7); return ma.toISOString().slice(0, 10);
-  }
-  function weekOpties() {
-    const nu = nuWeek(), uit = [nu], vandaag = ymd(new Date());
-    (D.weken || []).filter(w => w.van <= vandaag).sort((a, b) => a.van < b.van ? 1 : -1).forEach(w => { if (!uit.includes(w.label)) uit.push(w.label); });
-    for (let i = 1; i <= 12; i++) { const d = new Date(); d.setDate(d.getDate() - 7 * i); const l = weekLabel(d); if (!uit.includes(l)) uit.push(l); }
-    return uit.sort((a, b) => weekKey(a) < weekKey(b) ? 1 : -1);
-  }
-
-  // ---------- domeinlogica ----------
-  const boot = (id) => D.boten.find(b => b.id === id);
-  const bootNaam = (b) => b ? b.type + ' · ' + b.nummer : 'Onbekende boot';
-  const locNaam = (id) => (D.locaties.find(l => l.id === id) || { naam: id }).naam;
-  const actief = (b) => !/uit de vloot/i.test(b.status || '');
-  function meldingenVan(id) { return D.meldingen.filter(m => m.bootId === id).sort((a, b) => a.datum < b.datum ? -1 : 1); }
-
-  function gebreken(id) {
-    const ms = meldingenVan(id), map = {};
-    ms.forEach(m => {
-      if (m.type === 'schade') map[m.id] = { m, staat: 'open', laatste: null, klus: {} };
-      if (m.type === 'reparatie') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.staat = m.oplossing === 'definitief' ? 'gerepareerd' : m.oplossing; g.laatste = m; });
-      if (m.type === 'klus') (m.refs || []).forEach(r => { const g = map[r]; if (!g) return; g.klus[m.actie] = m; if (m.actie === 'teruggegeven') delete g.klus.opgepakt; if (m.actie === 'opgepakt') delete g.klus.teruggegeven; });
-    });
-    return Object.values(map);
-  }
-  const openGebreken = (id) => gebreken(id).filter(g => g.staat !== 'gerepareerd');
-
-  function status(id) {
-    const ms = meldingenVan(id).filter(m => m.inzetbaar === 'ja' || m.inzetbaar === 'nee');
-    if (!ms.length) return { s: 'onbekend', m: null };
-    const m = ms[ms.length - 1];
-    return { s: m.inzetbaar === 'ja' ? 'ja' : 'nee', m };
-  }
-  const gecontroleerd = (id) => meldingenVan(id).some(m => ['schade', 'reparatie', 'controle'].includes(m.type) && wk(m) === nuWeek());
-
-  // ---------- weergave-hulpjes ----------
-  function badge(st) {
-    if (st.s === 'ja') return '<span class="badge ok">Inzetbaar</span>';
-    if (st.s === 'nee') return '<span class="badge nee">Niet inzetbaar</span>';
-    return '<span class="badge onb">Status onbekend</span>';
-  }
+  // ---------- kleine hulpjes ----------
+  const DAGEN = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'], MAANDEN = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  const dag = (d) => { d = new Date(d); return DAGEN[d.getDay()] + ' ' + d.getDate() + ' ' + MAANDEN[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''); };
+  const dagenGeleden = (d) => Math.max(0, Math.round((new Date(L.ymd(new Date())) - new Date(L.ymd(new Date(d)))) / 86400000));
+  const geleden = (d) => { const n = dagenGeleden(d); return n === 0 ? 'vandaag' : n === 1 ? 'gisteren' : n < 60 ? n + ' dagen geleden' : n < 700 ? Math.round(n / 30.4) + ' maanden geleden' : Math.round(n / 365) + ' jaar geleden'; };
+  const open = (d) => { const n = dagenGeleden(d); return n === 0 ? 'vandaag' : n === 1 ? '1 dag' : n < 60 ? n + ' dagen' : Math.round(n / 30.4) + ' maanden'; };
+  const wk = (m) => m.week || L.weekLabel(m.datum, D.weken);
+  const euro = (n) => '€\u00a0' + Math.round(n).toLocaleString('nl-NL');
   const wie = (m) => esc(m.naam) + (m.rol ? ' (' + esc(m.rol) + ')' : '');
-  function header(title, sub, back) {
-    const u = user();
-    return `<header class="top"><div class="top-in">
-      ${back ? `<a class="back" href="${back}" aria-label="Terug">‹</a>` : `<a class="logo" href="#/" aria-label="Start"><img src="img/vinea-logo-wit.svg" alt="Vinea"></a>`}
-      <div class="tt"><div class="t1">${esc(title)}</div>${sub ? `<div class="t2">${esc(sub)}</div>` : ''}</div>
-      <a class="who" href="#/ik">${u ? esc(u.naam) : 'Wie ben je?'}</a></div></header>`;
-  }
-  function demoBanner() {
-    if (Api.LIVE) return D && D.offline ? '<div class="banner warn">Geen verbinding. Je ziet de laatst opgehaalde gegevens. Nieuwe meldingen worden verstuurd zodra je weer bereik hebt.</div>' : '';
-    return '<div class="banner">Demo: voorbeeldgegevens met verzonnen namen. Jouw meldingen worden alleen op dit apparaat bewaard.' + (beheer() ? ' <a href="#/beheer">Demo herstellen</a>' : '') + '</div>';
-  }
-  const typeVolgorde = (a, b) => (/motor|surf/i.test(a) - /motor|surf/i.test(b));
-  function gekozenLoc() { let l = ''; try { l = localStorage.getItem('vm_loc') || ''; } catch (e) { } return D.locaties.some(x => x.id === l) ? l : ''; }
-  function kiesLoc(l) { try { localStorage.setItem('vm_loc', l); } catch (e) { } }
-  function locKeuze(actief, href) {
-    return `<div class="lockeuze">${D.locaties.map(l => `<a class="${actief === l.id ? 'on' : ''}" href="${href(l.id)}" data-loc="${l.id}">${esc(l.naam)}</a>`).join('')}</div>`;
-  }
-  function nav(active) {
-    if (!D) return '';
-    const l = gekozenLoc() || (D.locaties[0] ? D.locaties[0].id : '');
-    const it = (h, t, k) => `<a href="${h}" class="${active === k ? 'on' : ''}">${t}</a>`;
-    return `<nav class="tabbar">${it('#/', '<b>⌂</b>Start', 'start')}${kader() ? it('#/locatie/' + l, '<b>▦</b>Overzicht', 'over') : ''}${klus() ? it('#/klussen', '<b>🔧</b>Klussen', 'klus') : ''}${beheer() ? it('#/beheer', '<b>⚙</b>Beheer', 'beheer') : ''}</nav>`;
-  }
-  function gebrekKaart(g, opts) {
-    opts = opts || {};
-    const m = g.m, b = boot(m.bootId);
-    const cls = { open: 'c-open', tijdelijk: 'c-tmp', onderdeel: 'c-part' }[g.staat] || '';
-    const extra = [];
-    if (g.laatste && g.staat !== 'open') extra.push(`${STAAT[g.staat]}: ${esc(g.laatste.beschrijving || '')} <span class="meta">${wie(g.laatste)} · ${esc(wk(g.laatste))}</span>`);
-    if (g.klus.opgepakt) extra.push(`🔧 Opgepakt door ${wie(g.klus.opgepakt)} <span class="meta">${dag(g.klus.opgepakt.datum)}</span>`);
-    if (g.klus.teruggegeven) extra.push(`↩ Teruggegeven door ${wie(g.klus.teruggegeven)}${g.klus.teruggegeven.beschrijving ? ': ' + esc(g.klus.teruggegeven.beschrijving) : ''} <span class="meta">${dag(g.klus.teruggegeven.datum)}</span>`);
-    if (g.klus.besteld) extra.push(`📦 Onderdeel besteld${g.klus.besteld.beschrijving ? ': ' + esc(g.klus.besteld.beschrijving) : ''} <span class="meta">${wie(g.klus.besteld)} · ${dag(g.klus.besteld.datum)}</span>`);
-    return `<div class="card ${cls}">
-      ${opts.toonBoot ? `<a class="cb" href="#/boot/${esc(b.id)}">${esc(bootNaam(b))} <small>${esc(locNaam(b.locatie))}</small></a>` : ''}
-      <div class="ch"><b>${esc(SOORTEN[m.soort] || 'Gebrek')} · ${esc(m.onderdeel || 'Onbekend onderdeel')}</b><span class="pill p-${g.staat}">${STAAT[g.staat]}</span></div>
-      <div>${esc(m.beschrijving)}</div>
-      ${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto bij melding" data-zoom>` : ''}
-      <div class="meta">Gemeld door ${wie(m)} · ${esc(wk(m))}${wk(m) !== weekLabel(m.datum) ? ' · ingevoerd ' + dag(m.datum) : ' · ' + dag(m.datum)}</div>
-      ${extra.map(x => `<div class="sub">${x}</div>`).join('')}
-      ${opts.knoppen || ''}
-    </div>`;
-  }
+  const item = (id) => D.per.get(id);
+  const naam = L.itemNaam;
+  const klein = (s) => s.charAt(0).toLowerCase() + s.slice(1);
+  const lid = (b) => L.CATEGORIE[b.categorie].lid;
+  const meer = (n, een, meerv) => n + ' ' + (n === 1 ? een : meerv);
+  const locNaam = (id) => id === L.ZEILMAKER ? 'Zeilmaker' : (D.locaties.find(l => l.id === id) || { naam: id }).naam;
+  const isMaker = (id) => id === L.ZEILMAKER || D.makers.has(id);
+  const plekken = () => D.locaties.filter(l => !isMaker(l.id));
+  const plek = () => { const l = Api.lees(Api.P + 'loc'); return plekken().some(x => x.id === l) ? l : ''; };
+  const zetPlek = (l) => { if (l && !isMaker(l)) Api.schrijf(Api.P + 'loc', l); };
+  // De zeilmakers, met die uit de regio van deze locatie vooraan. ver = zit in een andere regio.
+  const makers = (loc) => { const r = (D.locaties.find(l => l.id === loc) || {}).regio, l = D.locaties.filter(x => isMaker(x.id)), bij = l.some(x => r && x.regio === r); return l.map(x => Object.assign({ ver: bij && x.regio !== r }, x)).sort((a, b) => a.ver - b.ver); };
+  const makerNaam = (id) => locNaam(id).replace(/^Zeilmaker\b/, 'zeilmaker');
+  // Waar hoort een zeil naartoe als het terugkomt van de zeilmaker?
+  const thuisVan = (p) => [p.vorigePlek, p.b.thuis, plek(), plekken()[0].id].find(x => x && !isMaker(x));
+  const items = (f) => { const u = []; D.per.forEach(p => { if (L.inVloot(p.b) && f(p.b, p)) u.push(p); }); return u; };
+  const opNummer = (a, b) => L.natuurlijk(a.b.nummer, b.b.nummer);
+  const TYPEVOLG = () => D.types.map(t => t.type);
+  const groepeer = (l, f) => { const m = new Map(); l.forEach(x => { const k = f(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); }); return m; };
+  const typeSort = (a, b) => { const T = TYPEVOLG(), i = T.indexOf(a), j = T.indexOf(b); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || L.natuurlijk(a, b); };
 
-  // ---------- schermen ----------
-  function scrStart() {
-    const u = user();
-    const locs = D.locaties.map(l => {
-      const bs = D.boten.filter(b => b.locatie === l.id && actief(b));
-      const ja = bs.filter(b => status(b.id).s === 'ja').length, nee = bs.filter(b => status(b.id).s === 'nee').length;
-      return `<a class="loc" href="#/locatie/${l.id}"><div><b>${esc(l.naam)}</b><div class="meta">${bs.length} items in de vloot</div></div>
-        <div class="nums"><span class="n ok">${ja}</span><span class="n nee">${nee}</span></div></a>`;
-    }).join('');
-    const loc = D.locaties.length === 1 ? D.locaties[0].id : gekozenLoc();
-    const perType = {};
-    D.boten.filter(b => actief(b) && b.locatie === loc).forEach(b => (perType[b.type] = perType[b.type] || []).push(b));
-    const kiezen = Object.keys(perType).sort(typeVolgorde).map(t => `<div class="tgroup"><div class="tl">${esc(t)}</div><div class="chips">${perType[t].map(b => {
-      const s = status(b.id).s; return `<a class="bchip s-${s}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`;
-    }).join('')}</div></div>`).join('');
-    app.innerHTML = header(cfgNaam(), 'Vinea Zeilscholen') + demoBanner() + `<main>
-      <section class="hero"><h1>Hoi${u ? ' ' + esc(u.naam) : ''}!</h1>
-      <p>Scan de QR-code op een boot om hem te bekijken of iets te melden. Hieronder kun je ook zelf een boot kiezen.</p>
-      <div class="meta">Het is nu: <b>${esc(nuWeek())}</b></div></section>
-      ${D.locaties.length > 1 ? `<h2>Locatie</h2>${locKeuze(loc, l => '#/?loc=' + l)}` : ''}
-      ${!loc ? '<p class="leeg">Kies hierboven je locatie. Je telefoon onthoudt de keuze.</p>' : `
-      ${kader() ? `<a class="loc" href="#/locatie/${loc}" style="margin-top:12px"><div><b>Overzicht ${esc(locNaam(loc))}</b><div class="meta">Aantallen per type, bestellijst en wat er nog bekeken moet worden</div></div><div class="nums">${(() => { const bs = D.boten.filter(b => b.locatie === loc && actief(b)); return `<span class="n ok">${bs.filter(b => status(b.id).s === 'ja').length}</span><span class="n nee">${bs.filter(b => status(b.id).s === 'nee').length}</span>`; })()}</div></a>` : ''}
-      <h2>Algemeen materiaal</h2>${matBlok(loc)}
-      <h2>Boten · kies een boot</h2><div class="legenda"><span><i class="sq s-ja"></i>Inzetbaar</span><span><i class="sq s-nee"></i>Niet inzetbaar</span><span><i class="sq s-onbekend"></i>Nog niet bekend</span></div>${kiezen}`}
-      ${beheer() ? '' : `<p class="meta" style="margin-top:28px;text-align:center"><a href="#/ik">Andere rol of hogere toegangscode? Tik hier of rechtsboven op je naam.</a></p>`}
-    </main>` + nav('start');
-  }
-  const cfgNaam = () => (window.APP_CONFIG && APP_CONFIG.NAAM) || 'Materiaaloverzicht';
+  const STATUS = { ja: 'Inzetbaar', let: 'Inzetbaar, met gebrek', nee: 'Niet inzetbaar', maker: 'Bij de zeilmaker', onb: 'Status nog niet bekend' };
+  const statusTekst = (p) => p.status === 'maker' ? 'Bij ' + makerNaam(p.b.locatie) : STATUS[p.status];
+  const STATICO = { ja: 'goed', let: 'let', nee: 'fout', maker: 'schaar', onb: 'klok' };
 
-  function scrLocatie(lid) {
-    kiesLoc(lid);
-    const bs = D.boten.filter(b => b.locatie === lid && actief(b));
-    const types = {};
-    bs.forEach(b => (types[b.type] = types[b.type] || []).push(b));
-    let tot = { n: 0, ja: 0, nee: 0, onb: 0, nc: 0 };
-    const rows = Object.keys(types).sort(typeVolgorde).map(t => {
-      const L = types[t]; const c = { n: L.length, ja: 0, nee: 0, onb: 0, nc: 0 };
-      L.forEach(b => { const s = status(b.id).s; c[s === 'ja' ? 'ja' : s === 'nee' ? 'nee' : 'onb']++; if (!gecontroleerd(b.id)) c.nc++; });
-      Object.keys(tot).forEach(k => tot[k] += c[k === 'n' ? 'n' : k]);
-      const chips = L.map(b => `<a class="bchip s-${status(b.id).s}${gecontroleerd(b.id) ? '' : ' nc'}" href="#/boot/${esc(b.id)}">${esc(b.nummer)}</a>`).join('');
-      return `<details class="trow"><summary><span class="tn">${esc(t)}</span><span class="tc">${c.n}</span><span class="tc"><i class="g">${c.ja}</i></span><span class="tc">${c.nee ? `<i class="r">${c.nee}</i>` : '–'}</span><span class="tc">${c.nc || '–'}</span></summary><div class="chips pad">${chips}</div></details>`;
-    }).join('');
-    const alle = bs.flatMap(b => openGebreken(b.id));
-    const nietInz = bs.filter(b => status(b.id).s === 'nee');
-    const onderdeel = alle.filter(g => g.staat === 'onderdeel');
-    const tijdelijk = alle.filter(g => g.staat === 'tijdelijk');
-    const nwk = nuWeek();
-    const dezeWeek = D.meldingen.filter(m => { const b = boot(m.bootId); return b && b.locatie === lid && wk(m) === nwk; });
-    const cnt = (t) => dezeWeek.filter(m => m.type === t).length;
-    const regel = (g) => { const b = boot(g.m.bootId); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${esc(g.m.onderdeel)}<span class="meta"> · sinds ${esc(wk(g.m))}${g.klus.besteld ? ' · besteld' : ''}</span></a>`; };
-    app.innerHTML = header('Overzicht ' + locNaam(lid), nwk) + demoBanner() + `<main>
-      ${D.locaties.length > 1 ? locKeuze(lid, l => '#/locatie/' + l) : ''}
-      <div class="stats"><div><b>${tot.ja}</b><span>inzetbaar</span></div><div><b class="r">${tot.nee}</b><span>niet inzetbaar</span></div><div><b>${tot.n - tot.nc}/${tot.n}</b><span>deze week gecontroleerd</span></div></div>
-      <h2>Per boottype</h2>
-      <div class="ttable"><div class="thead"><span class="tn">Type</span><span class="tc">Totaal</span><span class="tc">Inzetbaar</span><span class="tc">Niet</span><span class="tc">Nog niet gecontroleerd</span></div>${rows}</div>
-      <p class="meta">Tik op een boottype om de boten te zien. Een gestippelde rand betekent: deze week nog niet gecontroleerd.</p>
-      <h2>Niet inzetbaar <small>wat is er nodig</small></h2>
-      ${nietInz.length ? nietInz.map(b => { const g = openGebreken(b.id); return `<a class="li" href="#/boot/${esc(b.id)}"><b>${esc(bootNaam(b))}</b> · ${g.length ? g.map(x => esc(x.m.onderdeel) + ' (' + STAAT[x.staat].toLowerCase() + ')').join(', ') : 'zie bootpagina'}</a>`; }).join('') : '<p class="leeg">Alle boten zijn inzetbaar.</p>'}
-      <h2>Onderdeel nodig <small>bestellijst</small></h2>
-      ${onderdeel.length ? onderdeel.map(regel).join('') : '<p class="leeg">Niets te bestellen.</p>'}
-      <h2>Tijdelijk opgelost <small>nog echt maken</small></h2>
-      ${tijdelijk.length ? tijdelijk.map(regel).join('') : '<p class="leeg">Geen tijdelijke oplossingen.</p>'}
-      <h2>Deze week</h2>
-      <p>${cnt('schade')} schademeldingen · ${cnt('reparatie')} reparaties · ${cnt('controle')} controles</p>
-      <h2>Algemeen materiaal</h2>${matBlok(lid)}
-    </main>` + nav('over');
-  }
+  // Het nummerplaatje van een boot: zelfde vorm als de tag op de boot
+  const tag = (p, k) => `<a class="tag s-${p.status}${/tag weg|[a-z]{4}/i.test(p.b.nummer) ? ' lang' : ''}${k ? ' ' + k : ''}" href="#/boot/${encodeURIComponent(p.b.id)}" aria-label="${esc(naam(p.b))}, ${klein(STATUS[p.status])}">${esc(p.b.nummer)}</a>`;
+  const tagLos = (p, k) => `<span class="tag s-${p.status}${/tag weg|[a-z]{4}/i.test(p.b.nummer) ? ' lang' : ''}${k ? ' ' + k : ''}">${esc(p.b.nummer)}</span>`;
+  const legenda = () => `<p class="legenda"><span><i class="s-ja"></i>Inzetbaar</span><span><i class="s-let"></i>Met gebrek</span><span><i class="s-nee"></i>Niet inzetbaar</span><span><i class="s-onb"></i>Nog niet bekend</span></p>`;
 
-  function scrBoot(id) {
-    const b = boot(id);
-    if (!b) { app.innerHTML = header('Niet gevonden', '', '#/') + `<main><p>Deze QR-code hoort niet bij een bekende boot (${esc(id)}).</p></main>`; return; }
-    kiesLoc(b.locatie);
-    const st = status(id), og = openGebreken(id);
-    const ms = meldingenVan(id).slice().reverse();
-    const perWeek = [];
-    ms.forEach(m => { const w = wk(m); let g = perWeek.find(x => x.w === w); if (!g) perWeek.push(g = { w, ms: [] }); g.ms.push(m); });
-    perWeek.sort((a, b) => weekKey(a.w) < weekKey(b.w) ? 1 : -1);
-    const ref = {}; D.meldingen.forEach(m => ref[m.id] = m);
-    const ev = (m) => {
-      let t, cls;
-      if (m.type === 'schade') { t = (SOORTEN[m.soort] || 'Schade') + ' · ' + m.onderdeel; cls = 'dmg'; }
-      else if (m.type === 'reparatie') { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = (OPLOSSING[m.oplossing] || 'Reparatie') + ' · ' + (r.join(', ') || m.onderdeel || 'los'); cls = m.oplossing === 'definitief' ? 'fix' : 'tmp'; }
-      else if (m.type === 'controle') { t = m.soort === 'bootcontrole' ? 'Bootcontrole' : 'Controle: alles in orde'; cls = m.soort === 'bootcontrole' && /niet in orde/i.test(m.beschrijving || '') ? 'tmp' : 'ok'; }
-      else if (m.type === 'verplaatsing') { t = 'Verplaatst van ' + locNaam(m.soort) + ' naar ' + locNaam(m.actie); cls = 'verpl'; }
-      else { const r = (m.refs || []).map(x => ref[x] && ref[x].onderdeel).filter(Boolean); t = ({ besteld: 'Onderdeel besteld', opgepakt: 'Klus opgepakt', teruggegeven: 'Klus teruggegeven' }[m.actie] || 'Klus') + ' · ' + r.join(', '); cls = 'klus'; }
-      return `<div class="ev ${cls}${m._wacht ? ' wacht' : ''}"><b>${esc(t)}</b>${m.beschrijving ? `<div>${esc(m.beschrijving)}</div>` : ''}${m.foto ? `<img class="thumb" src="${esc(m.foto)}" alt="Foto" data-zoom>` : ''}
-        <div class="meta">${wie(m)} · ${wk(m) !== weekLabel(m.datum) ? 'ingevoerd ' : ''}${dag(m.datum)} ${tijd(m.datum)}${m.inzetbaar ? ' · inzetbaar: ' + m.inzetbaar : ''}${m._wacht ? ' · wordt nog verstuurd' : ''}</div></div>`;
-    };
-    app.innerHTML = header(bootNaam(b), locNaam(b.locatie) + ' · ' + b.sectie, kader() ? '#/locatie/' + b.locatie : '#/') + demoBanner() + `<main>
-      <section class="status s-${st.s}">${badge(st)}
-        <div class="meta">${st.m ? 'Oordeel van ' + wie(st.m) + ' · ' + dag(st.m.datum) + ' · ' + wk(st.m) : 'Er is nog geen melding voor deze boot.'}</div>
-        <div class="meta">${gecontroleerd(id) ? '✓ Deze week bekeken' : '○ Deze week nog niet bekeken'}</div></section>
-      <div class="actions">
-        <a class="btn" href="#/boot/${esc(id)}/schade">+ Schademelding</a>
-        <a class="btn dark" href="#/boot/${esc(id)}/reparatie">✓ Reparatiemelding</a>
-        <a class="btn ghost" href="#/boot/${esc(id)}/controle">Bootcontrole</a>
-        ${klus() ? `<a class="btn ghost" href="#/verplaatsen?boot=${encodeURIComponent(id)}">⇄ Verplaatsen naar andere locatie</a>` : ''}
-      </div>
-      <h2>Open meldingen <small>${og.length}</small></h2>
-      ${og.length ? og.map(g => gebrekKaart(g)).join('') : '<p class="leeg">Geen openstaande meldingen.</p>'}
-      <h2>Geschiedenis</h2>
-      ${perWeek.length ? perWeek.map(g => `<div class="wk">${esc(g.w)}</div>${g.ms.map(ev).join('')}`).join('') : '<p class="leeg">Nog niets gemeld.</p>'}
-    </main>` + nav('');
+  // ---------- kopbalk, tabbladen en berichten ----------
+  function kop(titel, o) {
+    o = o || {}; const u = user();
+    return `<header class="kop"><div class="kop-in">
+      ${o.terug ? `<a class="pijl" href="${o.terug}" data-terug aria-label="Terug">${ico('links')}</a>` : `<a class="merk" href="#/" aria-label="Naar de startpagina"><img src="img/vinea-logo-wit.svg" alt="Vinea" width="62" height="15"></a>`}
+      <div class="kt"><h1>${esc(titel)}</h1>${o.plek !== undefined ? `<button type="button" class="plekknop" data-doe="kiesplek" data-naar="${esc(o.naar || '')}" data-extra="${o.zeilmaker ? 1 : ''}">${esc(o.plek ? locNaam(o.plek) : 'Kies je locatie')}${ico('omlaag')}</button>` : o.sub ? `<span class="ks">${esc(o.sub)}</span>` : ''}</div>
+      <span class="stand" id="stand"></span>
+      ${u ? `<a class="ik" href="#/ik" title="${esc(u.naam)} (${esc(u.rol)})">${esc(u.naam.split(' ')[0].slice(0, 12))}</a>` : ''}
+      ${o.tabs === false ? '' : tabs(o.tab)}
+    </div></header>${teststrook()}<div id="berichten"></div>`;
   }
+  function tabs(aan) {
+    if (!D || !niveau()) return '';
+    const t = [['boten', '#/', 'boot', 'Boten'], ['materiaal', '#/zeilen', 'lagen', 'Materiaal']];
+    if (kader()) t.push(['overzicht', '#/locatie/' + (plek() || plekken()[0].id), 'overzicht', 'Overzicht']);
+    if (klus()) t.push(['klussen', '#/klussen', 'sleutel', 'Klussen'], ['vloot', '#/vloot', 'anker', 'Vloot']);
+    return `<nav class="tabs" aria-label="Hoofdmenu">${t.map(x => `<a href="${x[1]}"${aan === x[0] ? ' class="aan" aria-current="page"' : ''}>${ico(x[2])}<span>${x[3]}</span></a>`).join('')}</nav>`;
+  }
+  function teststrook() {
+    if (!TEST) return '';
+    const n = niveau();
+    return `<div class="test"><label><b>Testversie</b><span>met verzonnen gegevens. </span>Bekijk als <select data-rolwissel><option value="0"${n ? '' : ' selected'}>bezoeker</option>${[['1', 'instructeur'], ['2', 'schipper of zeilcoach'], ['3', 'HI of kluscommissie'], ['4', 'beheerder']].map(r => `<option value="${r[0]}"${+r[0] === n ? ' selected' : ''}>${r[1]}</option>`).join('')}</select></label></div>`;
+  }
+  function toonStand() {
+    const s = Api.stand(), el = $('#stand'), b = $('#berichten');
+    if (el) { const st = s.wacht ? (s.offline ? ['geenbereik', s.wacht + ' wacht'] : ['laden draait', 'Versturen']) : s.offline ? ['geenbereik', ''] : null; el.innerHTML = st ? `<span class="${st[0] === 'geenbereik' ? 'wacht' : ''}">${ico(st[0].split(' ')[0], st[0].split(' ')[1])}${st[1]}</span>` : ''; }
+    if (!b) return;
+    const pc = s.probleem.filter(e => e.probleem === 'code'), pf = s.probleem.filter(e => e.probleem === 'fout');
+    b.innerHTML = (s.offline && s.wacht ? `<p class="bericht">Geen verbinding. ${s.wacht === 1 ? 'Je melding is bewaard en wordt' : s.wacht + ' meldingen zijn bewaard en worden'} vanzelf verstuurd.</p>` : '')
+      + (pc.length && !/^#\/ik/.test(location.hash) ? `<p class="bericht fout">${meer(pc.length, 'melding wacht', 'meldingen wachten')}: de toegangscode is veranderd. <a href="#/ik?terug=${encodeURIComponent(location.hash || '#/')}">Nieuwe code invullen</a></p>` : '')
+      + pf.map(e => `<p class="bericht fout">Niet opgeslagen: ${esc(e.fout)} <button type="button" class="link" data-doe="opnieuw" data-q="${e.qid}">Opnieuw</button> <button type="button" class="link" data-doe="weggooien" data-q="${e.qid}">Weggooien</button></p>`).join('');
+  }
+  Api.opStand(toonStand);
 
-  // ---------- formulieren ----------
-  function vraagInzetbaar(def) {
-    return `<fieldset class="ask"><legend>Is de boot nu inzetbaar?</legend><div class="seg">
-      <label><input type="radio" name="inzetbaar" value="ja" ${def === 'ja' ? 'checked' : ''} required><span>Ja</span></label>
-      <label class="neeopt"><input type="radio" name="inzetbaar" value="nee" ${def === 'nee' ? 'checked' : ''}><span>Nee</span></label></div></fieldset>`;
+  function toast(tekst, o) {
+    $$('.toast').forEach(x => x.remove());
+    const el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status');
+    el.innerHTML = `<span>${esc(tekst)}</span>${o && o.ongedaan ? '<button type="button">Ongedaan maken</button>' : ''}`;
+    if (o && o.ongedaan) $('button', el).onclick = () => { el.remove(); o.ongedaan(); };
+    el.addEventListener('click', () => el.remove());   // wegtikken als hij in de weg zit
+    document.body.appendChild(el); setTimeout(() => el.remove(), o && o.ongedaan ? 7000 : 3500);
   }
-  const fotoVeld = () => `<label class="fld">Foto (optioneel)<input type="file" name="foto" accept="image/*"><div class="fprev"></div></label>`;
-  function onderdeelVeld(b) {
-    const lijst = (D.onderdelen[b.type] || []).slice();
-    return `<label class="fld">Onderdeel<select name="onderdeel" required><option value="">Kies een onderdeel…</option>${lijst.map(o => `<option>${esc(o)}</option>`).join('')}<option value="__anders">Anders: zelf invullen…</option></select></label>
-      <label class="fld anders hidden">Welk onderdeel?<input name="onderdeel_anders" placeholder="Bijvoorbeeld: klemmetje voorlandvast"></label>`;
+  // Venster van onderaf (telefoon) of in het midden (laptop)
+  function venster(html, bind) {
+    const d = document.createElement('dialog'); d.className = 'venster';
+    d.innerHTML = `<div class="v-in">${html}</div>`;
+    const dicht = () => { if (d.open) d.close(); };
+    d.addEventListener('close', () => d.remove());
+    d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('[data-dicht]')) dicht(); });
+    document.body.appendChild(d); d.showModal(); if (bind) bind(d, dicht);
+    return dicht;
   }
-
-  function eisGebruiker(next) {
-    if (user()) return true;
-    location.hash = '#/ik?terug=' + encodeURIComponent(next || location.hash);
-    return false;
-  }
-
-  function scrForm(id, soort, q) {
-    if (!eisGebruiker()) return;
-    const b = boot(id); if (!b) return scrBoot(id);
-    const u = user(), og = openGebreken(id);
-    let body = '';
-    if (soort === 'schade') {
-      body = `<fieldset><legend>Wat is er aan de hand?</legend><div class="seg">${Object.keys(SOORTEN).map((k, i) => `<label><input type="radio" name="soort" value="${k}" ${i === 1 ? 'checked' : ''}><span>${SOORTEN[k]}</span></label>`).join('')}</div></fieldset>
-        ${onderdeelVeld(b)}
-        <label class="fld">Beschrijving<textarea name="beschrijving" rows="4" required placeholder="Wat is er precies mis? Tip: tik op de microfoon van je toetsenbord om in te spreken."></textarea></label>
-        ${fotoVeld()}${vraagInzetbaar('')}`;
-    } else if (soort === 'reparatie') {
-      const pre = (q.get('ref') || '').split(',');
-      body = `<fieldset><legend>Welke melding los je op?</legend>${og.length ? og.map(g => `<label class="opt"><input type="checkbox" name="refs" value="${esc(g.m.id)}" ${pre.includes(g.m.id) ? 'checked' : ''}><span><b>${esc(g.m.onderdeel)}</b> · ${esc(g.m.beschrijving)}<br><small>${STAAT[g.staat]} · ${wie(g.m)} · ${esc(wk(g.m))}</small></span></label>`).join('') : '<p class="leeg">Er staan geen meldingen open.</p>'}
-        <label class="opt"><input type="checkbox" name="los" value="1" ${og.length ? '' : 'checked'}><span>Iets anders gerepareerd dat niet gemeld was</span></label></fieldset>
-        <div class="losdeel ${og.length ? 'hidden' : ''}">${onderdeelVeld(b)}</div>
-        <fieldset><legend>Hoe is het opgelost?</legend><div class="seg col">${Object.keys(OPLOSSING).map((k, i) => `<label><input type="radio" name="oplossing" value="${k}" ${i === 0 ? 'checked' : ''}><span>${OPLOSSING[k]}</span></label>`).join('')}</div></fieldset>
-        <label class="fld">Wat heb je gedaan?<textarea name="beschrijving" rows="3" required placeholder="Bijvoorbeeld: nieuwe joystick uit de werkplaats gemonteerd."></textarea></label>
-        ${fotoVeld()}${vraagInzetbaar('')}`;
-    } else {
-      body = `<p>Je bevestigt dat je de boot hebt nagelopen en geen nieuwe gebreken hebt gevonden.</p>
-        ${og.length ? `<div class="meta">Nog open op deze boot:</div>${og.map(g => `<div class="mini c-${g.staat}">${esc(g.m.onderdeel)} · ${STAAT[g.staat]}</div>`).join('')}` : ''}
-        <label class="fld">Opmerking (optioneel)<input name="beschrijving" placeholder="Bijvoorbeeld: tape zit nog goed"></label>
-        ${vraagInzetbaar('ja')}`;
-    }
-    const titel = { schade: 'Schademelding', reparatie: 'Reparatiemelding', controle: 'Controle' }[soort];
-    app.innerHTML = header(titel, bootNaam(b), '#/boot/' + id) + `<main><form class="form" novalidate>${body}
-      <label class="fld">Week<select name="week">${weekOpties().map(w => `<option ${w === nuWeek() ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select><small class="meta" style="font-weight:400">Te laat? Kies de week waarin het gebeurde.</small></label>
-      <div class="by">Melding door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · <a href="#/ik?terug=${encodeURIComponent(location.hash)}">wijzig</a></div>
-      <div class="err hidden"></div>
-      <button class="btn" type="submit">Opslaan</button></form></main>`;
-    const f = $('form');
-    bindOnderdeel(f);
-    const los = $('[name=los]', f);
-    if (los) los.addEventListener('change', () => $('.losdeel', f).classList.toggle('hidden', !los.checked));
-    bindFoto(f);
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(f), err = $('.err', f);
-      const fout = (t) => { err.textContent = t; err.classList.remove('hidden'); err.scrollIntoView({ block: 'center' }); };
-      const m = { bootId: id, week: fd.get('week') || nuWeek(), type: soort, naam: u.naam, rol: u.rol, beschrijving: (fd.get('beschrijving') || '').trim(), inzetbaar: fd.get('inzetbaar') || '', refs: [], soort: '', onderdeel: '', oplossing: '', actie: '', foto: f._foto || '' };
-      if (!m.inzetbaar) return fout('Geef aan of de boot nu inzetbaar is.');
-      if (soort === 'schade') {
-        m.soort = fd.get('soort'); m.onderdeel = leesOnderdeel(fd);
-        if (!m.onderdeel) return fout('Kies het onderdeel, of vul het zelf in.');
-        if (!m.beschrijving) return fout('Beschrijf kort wat er mis is.');
-      }
-      if (soort === 'reparatie') {
-        m.refs = fd.getAll('refs'); m.oplossing = fd.get('oplossing');
-        if (fd.get('los')) { m.onderdeel = leesOnderdeel(fd); if (!m.onderdeel) return fout('Kies welk onderdeel je hebt gerepareerd.'); }
-        if (!m.refs.length && !fd.get('los')) return fout('Kies welke melding je oplost, of vink "iets anders gerepareerd" aan.');
-        if (!m.beschrijving) return fout('Beschrijf kort wat je hebt gedaan.');
-      }
-      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Bezig met opslaan…';
-      const r = await Api.addMelding(m);
-      await herlaad();
-      toast(r.wachtrij ? 'Bewaard. Wordt verstuurd zodra je bereik hebt.' : 'Melding opgeslagen');
-      location.hash = '#/boot/' + id;
-    });
-  }
-  // ---------- bootcontrole met checklist ----------
-  const KAT = ['Drijvers', 'Trampoline', 'Roerbladen', 'Joystick', 'Want / stagen', 'Voorstag', 'Grootzeil', 'Grootschoot', 'Fokkenschoot', 'Trapeze'];
-  const ZB = ['Romp', 'Lensdop', 'Roer', 'Zwaard', 'Want / stagen', 'Grootzeil', 'Grootschoot', 'Fokkenschoot', 'Hangbanden'];
-  const MOTOR = ['Starter / trekkoord', 'Dodemansknop', 'Schakelbak', 'Koelwater', 'Schroef', 'Brandstofleiding'];
-  const CHECKLIST = {
-    'Optimist': ['Drijfzakken', 'Romp', 'Roer', 'Zwaard', 'Schoot'],
-    'Open Bic': ['Romp', 'Roer', 'Zwaard', 'Mast', 'Schoot'],
-    'Laser Pico': ['Romp', 'Lensdop', 'Roer', 'Zwaard', 'Mast', 'Grootschoot'],
-    'Topaz Uno': ZB, 'Topaz Tres': ZB, 'RS Feva': ZB, 'Laser Vago': ZB, 'Bahia': ZB,
-    'Valk': ['Romp', 'Lensdop', 'Roer', 'Zwaard', 'Want / stagen', 'Grootzeil', 'Val', 'Grootschoot', 'Fokkenschoot', 'Anker'],
-    'Topaz 16': KAT, 'Topaz 14': KAT, 'Dart 16': KAT,
-    'Hobie T1': ['Drijvers', 'Trampoline', 'Roerbladen', 'Joystick', 'Crossbar', 'Want / stagen', 'Grootzeil', 'Grootschoot'],
-    'Hobie Catsy': ['Drijvers', 'Trampoline', 'Roerbladen', 'Joystick', 'Want / stagen', 'Grootzeil', 'Grootschoot'],
-    'Surfset': ['Plank', 'Mastvoet', 'Vin', 'Uphaul', 'Zeil'],
-    'Motorboot': ['Romp', 'Lek', 'Stuur', 'Brandstoftank', 'Anker', 'Peddel', 'Landvast'],
-    'Buitenboordmotor': MOTOR
-  };
-  function checklist(type) {
-    if (CHECKLIST[type]) return CHECKLIST[type];
-    if (/^Motor /.test(type)) return MOTOR;
-    return (D.onderdelen[type] || []).slice(0, 8);
-  }
-  let smNr = 0;
-  function smBlok(b, punt, verwijderbaar) {
-    const n = ++smNr, lijst = (D.onderdelen[b.type] || []).slice();
-    if (punt && !lijst.includes(punt)) lijst.unshift(punt);
-    const opts = (punt ? '' : '<option value="">Kies een onderdeel…</option>') + lijst.map(o => `<option ${o === punt ? 'selected' : ''}>${esc(o)}</option>`).join('') + '<option value="__anders">Anders: zelf invullen…</option>';
-    return `<div class="sm" data-n="${n}">
-      <div class="sm-kop"><b>Schademelding</b>${verwijderbaar ? '<button type="button" class="linkbtn sm-weg">Verwijderen</button>' : ''}</div>
-      <div class="seg">${Object.keys(SOORTEN).map((k, i) => `<label><input type="radio" name="soort-${n}" value="${k}" ${i === 1 ? 'checked' : ''}><span>${SOORTEN[k]}</span></label>`).join('')}</div>
-      <label class="fld">Onderdeel<select class="sm-ond">${opts}</select></label>
-      <label class="fld hidden sm-and">Welk onderdeel?<input class="sm-andin" placeholder="Bijvoorbeeld: klemmetje voorlandvast"></label>
-      <label class="fld">Wat is er mis?<textarea class="sm-besch" rows="3" placeholder="Beschrijf het zo precies mogelijk. Tip: inspreken kan met de microfoon van je toetsenbord."></textarea></label>
-      <label class="fld">Foto (optioneel)<input type="file" accept="image/*" class="sm-foto"><div class="fprev"></div></label></div>`;
-  }
-  function bindSm(el) {
-    const sel = $('.sm-ond', el); sel.addEventListener('change', () => $('.sm-and', el).classList.toggle('hidden', sel.value !== '__anders'));
-    const inp = $('.sm-foto', el);
-    inp.addEventListener('change', async () => {
-      const file = inp.files[0]; if (!file) return;
-      const prev = $('.fprev', el); prev.textContent = 'Foto verkleinen…';
-      el._foto = await verklein(file, 1000, 0.6);
-      prev.innerHTML = `<img src="${el._foto}" alt="Voorbeeld"><small>${Math.round(el._foto.length * 0.75 / 1024)} kB</small>`;
-    });
-  }
-  function scrControle(id) {
-    if (!eisGebruiker()) return;
-    const b = boot(id); if (!b) return scrBoot(id);
-    const u = user(), og = openGebreken(id), punten = checklist(b.type);
-    app.innerHTML = header('Bootcontrole', bootNaam(b), '#/boot/' + id) + `<main><form class="form" novalidate>
-      <p>Loop de boot langs. <b>Vink alleen aan wat níét in orde is.</b> Per aangevinkt punt maak je één of meer schademeldingen.</p>
-      ${og.length ? `<fieldset><legend>Al gemeld · kijk of het nog zo is</legend>${og.map(g => `<div class="algemeld c-${g.staat}"><div><b>${esc(g.m.onderdeel)}</b> · ${esc(g.m.beschrijving)}<br><small>${STAAT[g.staat]} · ${wie(g.m)} · ${esc(wk(g.m))}</small></div>
-        <div class="seg"><label><input type="radio" name="g-${esc(g.m.id)}" value="nog" checked><span>Nog steeds zo</span></label><label><input type="radio" name="g-${esc(g.m.id)}" value="opgelost"><span>Opgelost</span></label></div></div>`).join('')}</fieldset>` : ''}
-      <fieldset><legend>Checklist ${esc(b.type)}</legend>
-      ${punten.map((p, i) => `<div class="cpunt" data-p="${esc(p)}"><label class="opt"><input type="checkbox" class="cchk"><span><b>${esc(p)}</b> <small class="cnok hidden">niet in orde</small></span></label>
-        <div class="sms"></div><button type="button" class="linkbtn smplus hidden">+ Nog een schademelding bij ${esc(p)}</button></div>`).join('')}
-      <div id="extra"></div>
-      <button type="button" class="btn ghost" id="anders">+ Ander onderdeel niet in orde</button></fieldset>
-      ${vraagInzetbaar('ja')}
-      <label class="fld">Week<select name="week">${weekOpties().map(w => `<option ${w === nuWeek() ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select></label>
-      <div class="by">Controle door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · <a href="#/ik?terug=${encodeURIComponent(location.hash)}">wijzig</a></div>
-      <div class="err hidden"></div>
-      <button class="btn" type="submit" id="opslaan">Alles in orde, opslaan</button></form></main>`;
-    const f = $('form'), btn = $('#opslaan');
-    let inzetGekozen = false;
-    $$('[name=inzetbaar]', f).forEach(r => r.addEventListener('change', () => { inzetGekozen = true; }));
-    const bijwerken = () => {
-      const aantal = $$('.sm', f).length, opg = $$('.algemeld input[value=opgelost]:checked', f).length;
-      btn.textContent = aantal ? `Opslaan (${aantal} schademelding${aantal > 1 ? 'en' : ''})` : opg ? 'Opslaan' : 'Alles in orde, opslaan';
-      if (!inzetGekozen) { const ja = $('[name=inzetbaar][value=ja]', f); ja.checked = !aantal; if (aantal) $$('[name=inzetbaar]', f).forEach(r => r.checked = false); }
-    };
-    const voegToe = (doel, punt, weg) => {
-      doel.insertAdjacentHTML('beforeend', smBlok(b, punt, weg));
-      const el = doel.lastElementChild; bindSm(el);
-      const w = $('.sm-weg', el); if (w) w.addEventListener('click', () => { el.remove(); bijwerken(); });
-      bijwerken(); return el;
-    };
-    $$('.cpunt', f).forEach(c => {
-      const chk = $('.cchk', c), sms = $('.sms', c), plus = $('.smplus', c);
-      chk.addEventListener('change', () => {
-        $('.cnok', c).classList.toggle('hidden', !chk.checked); plus.classList.toggle('hidden', !chk.checked); c.classList.toggle('nok', chk.checked);
-        if (chk.checked) { if (!sms.children.length) { const el = voegToe(sms, c.dataset.p, false); $('.sm-besch', el).focus(); } }
-        else { sms.innerHTML = ''; bijwerken(); }
+  const vKop = (t, sub) => `<div class="v-kop"><div><h2>${t}</h2>${sub ? `<p>${sub}</p>` : ''}</div><button type="button" class="rond" data-dicht aria-label="Sluiten">${ico('kruis')}</button></div>`;
+  function vraag(titel, tekst, knop, o) {
+    return new Promise(res => {
+      let uit = null;
+      venster(`${vKop(esc(titel))}${tekst ? `<p>${esc(tekst)}</p>` : ''}<form>${o && o.veld ? `<label class="veld"><span>${esc(o.veld)}</span><textarea rows="2" placeholder="${esc(o.hint || '')}"></textarea></label>` : ''}
+        <div class="knoppen"><button type="submit" class="knop${o && o.rood ? ' rood' : ''}">${esc(knop)}</button><button type="button" class="knop licht" data-dicht>Annuleren</button></div></form>`, (d, dicht) => {
+        $('form', d).onsubmit = (e) => { e.preventDefault(); uit = $('textarea', d) ? $('textarea', d).value.trim() : 'ja'; dicht(); };
+        d.addEventListener('close', () => res(uit));
       });
-      plus.addEventListener('click', () => { const el = voegToe(sms, c.dataset.p, true); $('.sm-besch', el).focus(); });
-    });
-    $('#anders').addEventListener('click', () => { const el = voegToe($('#extra'), '', true); el.classList.add('extra'); $('.sm-ond', el).focus(); });
-    $$('.algemeld input', f).forEach(r => r.addEventListener('change', bijwerken));
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(f), err = $('.err', f);
-      const fout = (t, el) => { err.textContent = t; err.classList.remove('hidden'); (el || err).scrollIntoView({ block: 'center' }); };
-      const inzetbaar = fd.get('inzetbaar') || '', week = fd.get('week') || nuWeek();
-      const basis = { bootId: id, week, naam: u.naam, rol: u.rol, inzetbaar, refs: [], soort: '', onderdeel: '', oplossing: '', actie: '', foto: '' };
-      const schades = [];
-      for (const el of $$('.sm', f)) {
-        let ond = $('.sm-ond', el).value; if (ond === '__anders') ond = $('.sm-andin', el).value.trim();
-        const besch = $('.sm-besch', el).value.trim();
-        if (!ond) return fout('Kies bij elke schademelding het onderdeel.', el);
-        if (!besch) return fout('Beschrijf bij elke schademelding wat er mis is (' + ond + ').', el);
-        schades.push(Object.assign({}, basis, { type: 'schade', soort: $('input[type=radio]:checked', el).value, onderdeel: ond, beschrijving: besch, foto: el._foto || '' }));
-      }
-      if (!inzetbaar) return fout('Geef aan of de boot nu inzetbaar is.', $('.ask', f));
-      const opgelost = og.filter(g => fd.get('g-' + g.m.id) === 'opgelost');
-      const reps = opgelost.map(g => Object.assign({}, basis, { type: 'reparatie', refs: [g.m.id], oplossing: 'definitief', beschrijving: 'Bij de bootcontrole bleek dit in orde.' }));
-      const tel = {}; schades.forEach(m => { tel[m.onderdeel] = (tel[m.onderdeel] || 0) + 1; });
-      const nok = Object.keys(tel).map(k => tel[k] > 1 ? k + ' (' + tel[k] + '×)' : k);
-      const samenvatting = (nok.length ? 'Niet in orde: ' + nok.join(', ') : 'Alles in orde') + (opgelost.length ? '. Opgelost: ' + opgelost.map(g => g.m.onderdeel).join(', ') : '');
-      const controle = Object.assign({}, basis, { type: 'controle', soort: 'bootcontrole', beschrijving: samenvatting });
-      const lijst = reps.concat(schades, [controle]), t0 = Date.now();
-      lijst.forEach((m, i) => { m.id = 'm-' + (t0 + i).toString(36) + '-' + Math.random().toString(36).slice(2, 7); m.datum = new Date(t0 + i).toISOString(); });
-      btn.disabled = true; btn.textContent = schades.some(m => m.foto) ? 'Opslaan en foto\'s versturen…' : 'Bezig met opslaan…';
-      let r = await Api.addMeldingen(lijst), wacht = false;
-      if (!r.ok && /verbinding/i.test(r.fout || '')) { for (const m of lijst) { const x = await Api.addMelding(m); if (x.wachtrij) wacht = true; } r = { ok: true }; }
-      if (!r.ok) { btn.disabled = false; bijwerken(); return fout(r.fout || 'Opslaan lukte niet. Probeer het opnieuw.'); }
-      await herlaad();
-      toast(wacht ? 'Bewaard. Wordt verstuurd zodra je bereik hebt.' : schades.length ? 'Bootcontrole en ' + schades.length + ' schademelding' + (schades.length > 1 ? 'en' : '') + ' opgeslagen' : 'Bootcontrole opgeslagen');
-      location.hash = '#/boot/' + id;
     });
   }
 
-  function bindOnderdeel(f) {
-    $$('select[name=onderdeel]', f).forEach(s => s.addEventListener('change', () => $('.anders', f).classList.toggle('hidden', s.value !== '__anders')));
+  // ---------- opslaan ----------
+  // Meteen zichtbaar op het scherm; versturen gaat op de achtergrond
+  // Een dubbele tik telt één keer: de knop gaat uit en het scherm negeert heel even nieuwe tikken
+  let opgeslagen = 0;
+  const eenKeer = () => { opgeslagen = Date.now(); $$('.onderbalk button').forEach(b => { b.disabled = true; }); };
+  async function sla(meldingen) {
+    eenKeer();
+    const w = wieIk(), nu = Date.now();
+    const l = meldingen.map((m, i) => Object.assign({ id: Api.uid('m'), datum: new Date(nu + i * 10).toISOString(), week: D.weekNu, soort: '', onderdeel: '', beschrijving: '', inzetbaar: '', oplossing: '', refs: [], actie: '', foto: '', kosten: '' }, w, m));
+    const qid = await Api.stuur({ actie: 'meldingen', meldingen: l });
+    D = Api.gegevens();
+    return { qid, l };
   }
-  function leesOnderdeel(fd) { const v = fd.get('onderdeel'); return v === '__anders' ? (fd.get('onderdeel_anders') || '').trim() : (v || ''); }
-  function bindFoto(f) {
-    const inp = $('input[type=file]', f); if (!inp) return;
-    inp.addEventListener('change', async () => {
-      const file = inp.files[0]; if (!file) return;
-      const prev = $('.fprev', f); prev.textContent = 'Foto verkleinen…';
-      f._foto = await verklein(file, 1000, 0.6);
-      prev.innerHTML = `<img src="${f._foto}" alt="Voorbeeld"><small>${Math.round(f._foto.length * 0.75 / 1024)} kB</small>`;
-    });
+  // Toevoegen en wijzigen: één bericht, met een regel voor de geschiedenis van elk item
+  async function slaBeheer(body, soort, tekst, inzetbaar) {
+    eenKeer();
+    const w = wieIk(), nu = Date.now(), ids = body.ids || body.items.map(i => i.id);
+    body.log = ids.map((id, i) => Object.assign({ id: Api.uid('b'), datum: new Date(nu + i * 10).toISOString(), week: D.weekNu, bootId: id, type: 'beheer', soort, onderdeel: '', beschrijving: tekst || '', inzetbaar: inzetbaar || '', oplossing: '', refs: [], actie: '', foto: '', kosten: '' }, w));
+    await Api.stuur(body); D = Api.gegevens();
+  }
+  async function ongedaan(r) {
+    if (!(await Api.trekTerug(r.qid))) {
+      const per = groepeer(r.l, m => m.bootId);
+      await sla([...per].map(([id, ms]) => ({ bootId: id, type: 'intrekking', refs: ms.map(m => m.id), beschrijving: 'Ongedaan gemaakt' })));
+    }
+    D = Api.gegevens(); teken(true); toast('Ongedaan gemaakt');
   }
   function verklein(file, max, q) {
     return new Promise((res) => {
       const img = new Image(), url = URL.createObjectURL(file);
-      img.onload = () => {
-        const s = Math.min(1, max / Math.max(img.width, img.height));
-        const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-        res(c.toDataURL('image/jpeg', q));
-      };
-      img.onerror = () => res('');
+      img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', q)); };
+      img.onerror = () => { URL.revokeObjectURL(url); res(''); };
       img.src = url;
     });
   }
 
+  // ---------- welkom en inloggen ----------
+  function scrWelkom(terug) {
+    app.innerHTML = teststrook() + `<main class="welkom"><img src="img/vinea-logo.svg" alt="Vinea" width="190" height="45">
+      <h1>Welkom op de materiaalbeheersite van Vinea Zeilscholen</h1>
+      ${TEST ? '<p class="hint"><b>Dit is de testversie.</b> Kies bovenaan als wie je wilt kijken. Alle jaartallen, prijzen en meldingen zijn verzonnen. Wat je hier doet, blijft op jouw apparaat.</p>' : ''}
+      <p>Hier houden instructeurs en staf van Vinea bij hoe het met de boten en het materiaal gaat.</p>
+      <a class="knop groot" href="#/ik?terug=${encodeURIComponent(terug || '#/')}">Ik ben instructeur of staf bij Vinea</a>
+      <p class="stil">Ben je cursist, ouder of bezoeker? Dan hoef je hier niets te doen. Zie je schade aan een boot, vertel het dan aan een instructeur.</p></main>`;
+  }
+  // Eén scherm: naam en code. De code bepaalt wat je kunt; daarna kies je alleen nog je rol als er meer dan één past.
   function scrIk(q) {
-    const u = user() || { naam: '', rol: '' };
-    const terug = q.get('terug') || '#/';
-    const niv = NIVNAAM[niveau()];
-    app.innerHTML = header('Inloggen', '', user() && niveau() ? terug : '') + `<main>
-      ${user() ? `<div class="ingelogd">Ingelogd als <b>${esc(u.naam)}</b> (${esc(u.rol)})<br><span class="meta">Toegang: ${niv}</span></div>` : (niveau() ? `<div class="ingelogd"><span class="meta">Toegang op deze telefoon: ${niv}</span></div>` : '')}
-      <form class="form">
-      <p>Vul één keer je naam en rol in. Je telefoon onthoudt dit, en het komt bij elke melding te staan zodat anderen weten wie ze kunnen bellen.</p>
-      <label class="fld">Naam<input name="naam" value="${esc(u.naam)}" required autocomplete="given-name" placeholder="Voornaam en eventueel achternaam"></label>
-      <fieldset><legend>Rol <small class="meta" style="font-weight:400">(meerdere mogelijk)</small></legend><div class="seg wrap">${ROLLEN.map(r => `<label><input type="checkbox" name="rol" value="${r}" ${(u.rol || '').split(', ').includes(r) ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div>
-        <p class="meta" style="margin:8px 0 0">Na "Verder" vraagt de site de code die bij je rol hoort: instructeur de instructeurscode, schipper en zeilcoach de kadercode, HI en kluscommissie de kluscode, beheerder de beheercode.</p></fieldset>
-      <div class="meta">Week: <b>${esc(nuWeek())}</b> (gaat automatisch)</div>
-      <div class="err hidden"></div>
-      <button class="btn" type="submit">Verder</button></form>
-      ${user() || niveau() ? `<div class="actions" style="margin-top:22px">
-        ${user() ? '<button class="btn ghost" id="wissel">Andere gebruiker</button>' : ''}
-        <button class="btn ghost" id="uitlog" style="color:var(--r);border-color:var(--r)">Uitloggen</button>
-        <p class="meta">"Andere gebruiker" wist alleen naam en rollen. "Uitloggen" wist ook de toegangscode op deze telefoon. Meldingen blijven altijd bewaard.</p></div>` : ''}
+    const u = user() || { naam: '', rol: '' }, n = niveau(), terug = q.get('terug') || '#/', hoger = +q.get('nodig') || 0;
+    const wacht = Api.stand().probleem.filter(e => e.probleem === 'code').length, fout = wacht > 0 || !!q.get('veranderd');
+    const form = !n || hoger > n || q.get('code') || fout;
+    const rollen = (max) => ROLLEN.filter(r => ROL_NIVEAU[r] <= max);
+    const rolveld = (max, gekozen) => `<fieldset><legend>Wat doe je deze week? <small>Meer dan één mag</small></legend><div class="keuzes">${rollen(max).map(r => `<label class="keus"><input type="checkbox" name="rol" value="${r}"${gekozen.includes(r) ? ' checked' : ''}><span>${r}</span></label>`).join('')}</div></fieldset>`;
+    app.innerHTML = (n ? kop('Wie ben je?', { terug, tabs: false }) : teststrook() + `<main class="smal inlog-kop"><img src="img/vinea-logo.svg" alt="Vinea" width="120" height="29"></main>`) + `<main class="smal">
+      ${fout ? `<p class="bericht fout los"><b>De toegangscode is veranderd.</b> ${wacht ? (wacht === 1 ? 'Je melding is bewaard en wordt' : 'Je ' + wacht + ' meldingen zijn bewaard en worden') + ' verstuurd zodra je de nieuwe code invult.' : 'Vul de nieuwe code in.'} Je krijgt hem van de hoofdinstructeur.</p>` : ''}
+      ${hoger > n && n ? `<p class="hint">Voor deze pagina heb je de ${CODENAAM[hoger]} nodig. Die krijg je van ${hoger === 2 ? 'de hoofdinstructeur' : 'de beheerder van de site'}.</p>` : ''}
+      <form class="vorm" id="inlog" novalidate>
+        <label class="veld"><span>Je naam</span><input name="naam" value="${esc(u.naam)}" autocomplete="given-name" placeholder="Voornaam" maxlength="60"></label>
+        ${form ? `<label class="veld"><span>Toegangscode</span><input name="code" type="password" autocomplete="off" autocapitalize="none" placeholder="De code van je locatie"></label>${TEST ? '<p class="stil">Testversie: code 1 is instructeur, 2 is kader, 3 is HI en kluscommissie, 4 is beheer.</p>' : ''}` : rolveld(n, u.rol.split(', '))}
+        <p class="fouttekst" hidden></p>
+        <button class="knop groot" type="submit">${form ? 'Verder' : 'Opslaan'}</button>
+        ${form ? '<p class="stil">Je telefoon onthoudt je naam en code. Je naam komt bij je meldingen te staan, zodat anderen weten wie ze kunnen vragen.</p>' : ''}
+      </form>
+      ${n ? `<section class="blok"><h2>Toegang op deze telefoon</h2><p>Je bent ingelogd met de ${CODENAAM[n]}.</p><div class="knoppen">${form ? '' : `<a class="knop licht" href="#/ik?code=1&terug=${encodeURIComponent(terug)}">Andere code invullen</a>`}<button type="button" class="knop licht" data-doe="wissel">Iemand anders gebruikt deze telefoon</button><button type="button" class="knop licht roodtekst" data-doe="uitloggen">${ico('uit')}Uitloggen</button></div><p class="stil">Uitloggen wist je naam en de code op deze telefoon. Meldingen blijven bewaard.</p></section>` : ''}
+      <p class="stil versie">Versie ${(($('script[src*="app.js"]') || {}).src || '').split('v=')[1] || '?'} van de site${navigator.serviceWorker && navigator.serviceWorker.controller ? ', opent ook zonder bereik' : ''}.</p>
     </main>`;
-    const ws = $('#wissel'); if (ws) ws.addEventListener('click', () => { clearUser(); toast('Vul de nieuwe gebruiker in'); scrIk(q); });
-    const ul = $('#uitlog'); if (ul) ul.addEventListener('click', () => { clearUser(); try { localStorage.removeItem('vm_beheer'); localStorage.removeItem('vm_toegang'); } catch (e) { } Api.wisCache(); D = null; toast('Je bent uitgelogd'); location.hash = '#/'; route(); });
-    $('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target), naam = (fd.get('naam') || '').trim();
-      let rollen = fd.getAll('rol');
-      if (!naam || !rollen.length) { const er = $('.err'); er.textContent = 'Vul je naam in en kies minstens één rol.'; er.classList.remove('hidden'); return; }
-      const nodig = rolNiveau(rollen);
-      if (nodig > niveau()) {
-        const hoog = rollen.filter(x => (ROL_NIVEAU[x] || 1) > niveau());
-        const r = await codeVraag(nodig, hoog.length ? hoog : rollen);
-        if (r === null) return;
-        if (r.alleenInstructeur) {
-          rollen = rollen.filter(x => (ROL_NIVEAU[x] || 1) <= niveau());
-          if (!rollen.length) rollen = ['Instructeur'];
-          toast('Opgeslagen als ' + rollen.join(', '));
-        } else toast('Toegang: ' + NIVNAAM[r.niveau]);
-      }
-      setUser({ naam, rol: rollen.join(', ') });
-      if (!D) { try { await herlaad(); } catch (err) { if (err.toegang) { geenToegang(); return; } } }
-      if (location.hash === terug) route(); else location.hash = terug;
-    });
+    toonStand();
+    const f = $('#inlog'), er = $('.fouttekst', f), bt = $('button[type=submit]', f);
+    const mis = (t) => { er.textContent = t; er.hidden = false; bt.disabled = false; bt.textContent = form ? 'Verder' : 'Opslaan'; };
+    const af = (naamNu, rol) => { Api.schrijf(Api.P + 'user', { naam: naamNu, rol }); ga(terug); };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); er.hidden = true;
+      const fd = new FormData(f), nm = (fd.get('naam') || '').trim();
+      if (!nm) return mis('Vul je naam in.');
+      if (!form) { const r = fd.getAll('rol'); if (!r.length) return mis('Kies minstens één rol.'); return af(nm, r.join(', ')); }
+      const c = (fd.get('code') || '').trim(); if (!c) return mis('Vul de toegangscode in.');
+      bt.disabled = true; bt.textContent = 'Controleren…';
+      let nieuw; try { nieuw = await Api.controleer(c); } catch (x) { return mis('Geen verbinding. Probeer het zo nog een keer.'); }
+      if (!nieuw) return mis('Deze code klopt niet. Kijk of hij goed is overgenomen.');
+      if (nieuw < hoger) return mis('Dit is de ' + CODENAAM[nieuw] + '. Voor deze pagina heb je de ' + CODENAAM[hoger] + ' nodig.');
+      const ander = nieuw !== n;
+      Api.schrijf(Api.K.toegang, { code: c, niveau: nieuw, v: 4 }); Api.opnieuw();
+      if (!D || ander || Api.LIVE) { try { D = await Api.ververs(); } catch (x) { if (!D) return mis(x.uitleg ? x.message : 'De gegevens konden niet worden opgehaald. Probeer het zo nog een keer.'); } }
+      const oud = (u.rol || '').split(', ').filter(r => ROL_NIVEAU[r] && ROL_NIVEAU[r] <= nieuw), past = rollen(nieuw).filter(r => ROL_NIVEAU[r] === nieuw);
+      if (oud.some(r => ROL_NIVEAU[r] === nieuw)) return af(nm, oud.join(', '));
+      if (past.length === 1) return af(nm, past[0]);
+      f.innerHTML = `<p>Hoi ${esc(nm)}, de code klopt.</p><fieldset><legend>Wat doe je deze week? <small>Meer dan één mag</small></legend><div class="keuzes">${past.concat(rollen(nieuw).filter(r => !past.includes(r) && r !== 'Instructeur')).map(r => `<label class="keus"><input type="checkbox" name="rol" value="${r}"><span>${r}</span></label>`).join('')}</div></fieldset><p class="fouttekst" hidden></p><button class="knop groot" type="submit">Beginnen</button>`;
+      f.onsubmit = (e2) => { e2.preventDefault(); const r = new FormData(f).getAll('rol'); if (!r.length) { const x = $('.fouttekst', f); x.textContent = 'Kies minstens één rol.'; x.hidden = false; return; } af(nm, r.join(', ')); };
+    };
+    if (form && !u.naam) $('[name=naam]', f).focus({ preventScroll: true });
   }
 
-  function scrKlussen(q) {
-    const loc = q.get('loc') || '', filt = q.get('f') || 'alle';
-    let lijst = D.boten.filter(b => actief(b) && (!loc || b.locatie === loc)).flatMap(b => openGebreken(b.id));
-    const nietInz = (g) => status(g.m.bootId).s === 'nee';
-    const mijnNaam = (m) => !!user() && m.naam.trim().toLowerCase() === user().naam.trim().toLowerCase();
-    const F = { alle: () => true, nee: nietInz, onderdeel: g => g.staat === 'onderdeel', tijdelijk: g => g.staat === 'tijdelijk', vrij: g => !g.klus.opgepakt, mijn: g => !!(g.klus.opgepakt && mijnNaam(g.klus.opgepakt)), per: () => true };
-    lijst = lijst.filter(F[filt] || F.alle);
-    lijst.sort((a, b) => (nietInz(b) - nietInz(a)) || (a.m.datum < b.m.datum ? -1 : 1));
-    const fl = (k, t) => `<a class="fchip ${filt === k ? 'on' : ''}" href="#/klussen?f=${k}${loc ? '&loc=' + loc : ''}">${t}</a>`;
-    const u = user();
-    app.innerHTML = header('Klussenlijst', 'Voor de kluscommissie') + demoBanner() + `<main>
-      <p>Alle openstaande gebreken, met de boten die niet inzetbaar zijn bovenaan. Pak een klus op, meld dat een onderdeel besteld is of meld de reparatie.</p>
-      <a class="btn ghost" href="#/verplaatsen${loc ? '?van=' + loc : ''}" style="margin-bottom:12px">⇄ Boten verplaatsen (bijv. naar de winterstalling)</a>
-      <div class="filters">${fl('alle', 'Alles')}${fl('nee', 'Boot niet inzetbaar')}${fl('onderdeel', 'Onderdeel nodig')}${fl('tijdelijk', 'Tijdelijk opgelost')}${fl('vrij', 'Nog niet opgepakt')}</div>
-      <div class="filters">${fl('mijn', '👤 Mijn klussen')}${fl('per', '👥 Per klusser')}</div>
-      ${D.locaties.length > 1 ? `<div class="filters">${['', ...D.locaties.map(l => l.id)].map(l => `<a class="fchip ${loc === l ? 'on' : ''}" href="#/klussen?f=${filt}${l ? '&loc=' + l : ''}">${l ? esc(locNaam(l)) : 'Alle locaties'}</a>`).join('')}</div>` : ''}
-      <div class="meta">${lijst.length} klussen${filt === 'mijn' ? ' op naam van ' + esc(u ? u.naam : '?') : ''}</div>
-      ${filt === 'per' ? perKlusser(lijst) : lijst.map(kaart).join('') || '<p class="leeg">Geen klussen met dit filter.</p>'}
-    </main>` + nav('klus');
-    function perKlusser(L) {
-      const groep = {};
-      L.forEach(g => { const k = g.klus.opgepakt ? g.klus.opgepakt.naam : ''; (groep[k] = groep[k] || []).push(g); });
-      const namen = Object.keys(groep).filter(Boolean).sort();
-      if (groep['']) namen.push('');
-      return namen.map(n => `<h2>${n ? esc(n) : 'Nog niet opgepakt'} <small>${groep[n].length}</small></h2>${groep[n].map(kaart).join('')}`).join('') || '<p class="leeg">Geen klussen.</p>';
+  // ---------- start: boten ----------
+  const recent = () => (Api.lees(Api.P + 'recent') || []).map(item).filter(p => p && L.inVloot(p.b));
+  const onthoud = (id) => Api.schrijf(Api.P + 'recent', [id].concat((Api.lees(Api.P + 'recent') || []).filter(x => x !== id)).slice(0, 6));
+  // 71 en 071 zijn hetzelfde nummer; wat op jouw locatie ligt staat bovenaan
+  const kaal = (s) => s.toLowerCase().replace(/^0+(?=.)/, '');
+  function zoek(q) {
+    const w = q.toLowerCase().split(/\s+/).filter(Boolean); if (!w.length) return [];
+    const hier = plek(), nr = kaal(w[w.length - 1]);
+    return items(b => { const t = (L.typeNaam(b) + ' ' + b.nummer + ' ' + (b.serienummer || '')).toLowerCase(); return w.every(x => t.includes(x)); })
+      .map(p => ({ p, s: (kaal(p.b.nummer) === nr ? 0 : kaal(p.b.nummer).startsWith(nr) ? 1 : 2) * 10 + (p.b.categorie === 'zeil' ? 5 : 0) + (p.b.locatie === hier ? 0 : 2) }))
+      .sort((a, b) => a.s - b.s || opNummer(a.p, b.p)).map(x => x.p);
+  }
+  const rij = (p, extra) => `<a class="rij" href="#/boot/${encodeURIComponent(p.b.id)}">${tagLos(p)}<span class="r-t"><b>${esc(L.typeNaam(p.b))}</b><small>${esc(locNaam(p.b.locatie))}${extra ? ', ' + extra : ''}</small></span><span class="r-s t-${p.status}">${STATUS[p.status]}</span>${ico('rechts')}</a>`;
+  function scrStart() {
+    const loc = plek();
+    if (!loc) {
+      app.innerHTML = kop('Boten', { plek: '', tab: 'boten' }) + `<main><h2 class="vraagkop">Op welke locatie ben je?</h2><div class="plekken">${plekken().map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l.id}" data-naar="#/">${ico('plek')}<span>${esc(l.naam)}</span><small>${meer(items(b => b.locatie === l.id && b.categorie !== 'zeil').length, 'item', 'items')}</small></button>`).join('')}</div></main>`;
+      return;
     }
-    function kaart(g) { return gebrekKaart(g, {
-        toonBoot: true, knoppen: `<div class="kb">${nietInz(g) ? '<span class="pill p-nee">Boot niet inzetbaar</span>' : ''}
-          ${g.klus.opgepakt ? '' : `<button class="sbtn" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">🔧 Ik pak dit op</button>`}
-          ${g.klus.besteld ? '' : `<button class="sbtn" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">📦 Onderdeel besteld</button>`}
-          ${g.klus.opgepakt && mijnNaam(g.klus.opgepakt) ? `<button class="sbtn" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.m.bootId)}">↩ Klus teruggeven</button>` : ''}
-          <a class="sbtn" href="#/boot/${esc(g.m.bootId)}/reparatie?ref=${esc(g.m.id)}">✓ Gerepareerd</a></div>`
-      }); }
-    $$('[data-actie]').forEach(bt => bt.addEventListener('click', async () => {
-      if (!eisGebruiker()) return;
-      const actie = bt.dataset.actie;
-      const T = { besteld: ['Onderdeel besteld', 'Wat is er besteld, en wanneer wordt het geleverd? (optioneel)'], opgepakt: ['Klus oppakken', 'Opmerking (optioneel), bijvoorbeeld wanneer je het doet'], teruggegeven: ['Klus teruggeven', 'Waarom geef je hem terug, en wat is er al gedaan? (optioneel)'] }[actie];
-      const notitie = await vraag(T[0], T[1]);
-      if (notitie === null) return;
-      bt.disabled = true;
-      const uu = user();
-      const res = await Api.addMelding({ bootId: bt.dataset.boot, week: nuWeek(), type: 'klus', actie, refs: [bt.dataset.ref], naam: uu.naam, rol: uu.rol, beschrijving: notitie.trim(), inzetbaar: '', soort: '', onderdeel: '', oplossing: '', foto: '' }, code());
-      if (!res.ok) { if (res.code === 'toegang') return geenToegang(); toast(res.fout || 'Opslaan mislukt'); bt.disabled = false; return; }
-      await herlaad(); toast({ besteld: 'Gemarkeerd als besteld', opgepakt: 'Klus staat op jouw naam', teruggegeven: 'Klus teruggegeven' }[actie]); route();
-    }));
+    const hier = items(b => b.locatie === loc && b.categorie !== 'zeil');
+    const n = { nee: hier.filter(p => p.status === 'nee').length, nc: hier.filter(p => !p.dezeWeek).length };
+    const rec = recent().filter(p => p.b.locatie === loc);
+    const groep = (cats) => { const g = groepeer(hier.filter(p => cats.includes(p.b.categorie)), p => p.b.type); return [...g.keys()].sort(typeSort).map(t => `<section class="soort"><h3>${esc(t)}</h3><div class="tags">${g.get(t).sort(opNummer).map(p => tag(p)).join('')}</div></section>`).join(''); };
+    const deel = (titel, cats) => { const h = groep(cats); return h ? `<h2>${titel}</h2><div class="soorten">${h}</div>` : ''; };
+    app.innerHTML = kop('Boten', { plek: loc, naar: '#/', tab: 'boten' }) + `<main>
+      <form class="zoek" role="search">${ico('zoek')}<input type="search" name="q" placeholder="Zoek nummer of type" autocomplete="off" autocapitalize="none" enterkeyhint="search" aria-label="Zoek op nummer of type"></form>
+      <div id="gevonden"></div>
+      <div id="alles">
+      ${!rec.length && !kader() ? '<p class="stil tip">Of scan de QR-code op de boot met de camera van je telefoon.</p>' : ''}
+      ${kader() ? `<a class="samen" href="#/locatie/${loc}">${ico('overzicht')}<span><b class="${n.nee ? 'rood' : ''}">${n.nee} niet inzetbaar</b>, ${n.nc} deze week nog niet gecontroleerd</span>${ico('rechts')}</a>` : ''}
+      ${rec.length ? `<h2>Laatst bekeken</h2><div class="tags">${rec.map(p => `<a class="recent s-${p.status}" href="#/boot/${encodeURIComponent(p.b.id)}">${tagLos(p)}<small>${esc(p.b.type)}</small></a>`).join('')}</div>` : ''}
+      ${hier.length ? legenda() + deel('Zeilboten', ['boot']) + deel('Motorboten en motoren', ['motorboot', 'motor']) + deel('Surf', ['surf']) : '<p class="leeg">Hier liggen nu geen boten.</p>'}
+      </div></main>`;
+    const inp = $('.zoek input'), uit = $('#gevonden'), al = $('#alles');
+    const doe = () => { const v = inp.value.trim(); al.hidden = !!v; if (!v) { uit.innerHTML = ''; return; } const r = zoek(v); uit.innerHTML = r.length ? `<div class="rijen">${r.slice(0, 25).map(p => rij(p)).join('')}</div>${r.length > 25 ? `<p class="stil">Nog ${r.length - 25} gevonden. Typ verder om te verfijnen.</p>` : ''}` : `<p class="leeg">Niets gevonden voor "${esc(v)}". Probeer alleen het nummer.</p>`; };
+    inp.addEventListener('input', doe);
+    $('.zoek').onsubmit = (e) => { e.preventDefault(); const v = inp.value.trim(), r = zoek(v), hier = r.filter(p => p.b.locatie === loc && p.b.categorie !== 'zeil' && kaal(p.b.nummer) === kaal(v)), een = r.length === 1 ? r[0] : hier.length === 1 ? hier[0] : null; if (een) location.hash = '#/boot/' + encodeURIComponent(een.b.id); else inp.blur(); };
   }
 
-  // ---------- algemeen materiaal ----------
-  const MAT_SOORT = { telling: 'Geteld', uit: 'Uit gebruik', terug: 'Terug in gebruik', erbij: 'Aangeschaft', verplaatst: 'Verplaatst' };
+  // ---------- pagina van een boot, motor of zeil ----------
+  function meldingKaart(g, b, o) {
+    o = o || {}; const m = g.m, x = [];
+    if (g.laatste && g.staat !== 'open') x.push(`<p class="erna"><b>${L.STAAT[g.staat]}.</b> ${esc(g.laatste.beschrijving || '')} <small>${wie(g.laatste)}, ${geleden(g.laatste.datum)}</small></p>`);
+    if (g.klus.besteld) x.push(`<p class="erna">${ico('pakket')}<b>Onderdeel besteld.</b> ${esc(g.klus.besteld.beschrijving || '')} <small>${wie(g.klus.besteld)}, ${geleden(g.klus.besteld.datum)}</small></p>`);
+    if (g.klus.opgepakt) x.push(`<p class="erna">${ico('hand')}<b>${ikBen(g.klus.opgepakt) ? 'Jij hebt dit opgepakt.' : 'Opgepakt door ' + esc(g.klus.opgepakt.naam) + '.'}</b> ${esc(g.klus.opgepakt.beschrijving || '')} <small>${geleden(g.klus.opgepakt.datum)}</small></p>`);
+    if (g.klus.teruggegeven) x.push(`<p class="erna">${ico('terug')}Teruggegeven door ${esc(g.klus.teruggegeven.naam)}. ${esc(g.klus.teruggegeven.beschrijving || '')} <small>${geleden(g.klus.teruggegeven.datum)}</small></p>`);
+    return `<article class="kaart k-${g.staat}">
+      ${o.boot ? `<a class="k-boot" href="#/boot/${encodeURIComponent(b.id)}">${tagLos(item(b.id))}<span><b>${esc(L.typeNaam(b))}</b><small>${esc(locNaam(b.locatie))}</small></span><time>${open(m.datum)}</time></a>` : ''}
+      <h3>${esc(m.onderdeel || 'Onderdeel onbekend')} <span>${esc(klein(L.SOORTEN[m.soort] || 'gebrek'))}</span></h3>
+      ${m.beschrijving ? `<p>${esc(m.beschrijving)}</p>` : ''}
+      ${m.foto ? `<button type="button" class="foto" data-doe="foto"><img src="${esc(m.foto)}" alt="Foto bij de melding" loading="lazy"></button>` : ''}
+      ${o.boot ? '' : `<p class="wie">${wie(m)}, ${geleden(m.datum)}${m._wacht ? '<span class="wv">, wordt verstuurd</span>' : ''}</p>`}
+      ${x.join('')}${o.knoppen || ''}</article>`;
+  }
+  function gebeurtenis(p, m) {
+    const ref = new Map(p.ms.map(x => [x.id, x])), b = p.b;
+    let t = '', k = '', i = '';
+    const bij = () => (m.refs || []).map(r => ref.get(r) && ref.get(r).onderdeel).filter(Boolean).join(', ');
+    if (m.type === 'schade') { t = m.onderdeel + ' ' + klein(L.SOORTEN[m.soort] || 'stuk'); k = 'g-schade'; i = 'let'; }
+    else if (m.type === 'reparatie') { t = L.OPLOSSING[m.oplossing] + ': ' + (bij() || m.onderdeel || 'los'); k = m.oplossing === 'definitief' ? 'g-goed' : 'g-tijd'; i = 'sleutel'; }
+    else if (m.type === 'controle') { const mis = /niet in orde/i.test(m.beschrijving || ''); t = 'Gecontroleerd'; k = mis ? 'g-tijd' : 'g-goed'; i = 'controle'; }
+    else if (m.type === 'verplaatsing') { t = isMaker(m.actie) ? 'Naar ' + makerNaam(m.actie) : isMaker(m.soort) ? 'Terug van ' + makerNaam(m.soort) + ', naar ' + locNaam(m.actie) : 'Van ' + locNaam(m.soort) + ' naar ' + locNaam(m.actie); k = 'g-plek'; i = isMaker(m.actie) ? 'schaar' : 'wissel'; }
+    else if (m.type === 'beheer') { t = { toegevoegd: 'Toegevoegd', gewijzigd: 'Gegevens gewijzigd', uit: 'Uit de vloot', terug: 'Terug in de vloot' }[m.soort] || 'Beheer'; k = 'g-plek'; i = 'paspoort'; }
+    else { t = ({ besteld: 'Onderdeel besteld: ', opgepakt: 'Klus opgepakt: ', teruggegeven: 'Klus teruggegeven: ' }[m.actie] || 'Klus: ') + bij(); k = 'g-klus'; i = { besteld: 'pakket', opgepakt: 'hand', teruggegeven: 'terug' }[m.actie] || 'sleutel'; }
+    const mag = !['beheer'].includes(m.type) && ((ikBen(m) && dagenGeleden(m.datum) <= 2) || (klus() && dagenGeleden(m.datum) <= 14));
+    return `<li class="gb ${k}${m._wacht ? ' wacht' : ''}">${ico(i)}<div><b>${esc(t)}</b>${m.beschrijving ? `<p>${esc(m.beschrijving)}</p>` : ''}${m.foto ? `<button type="button" class="foto" data-doe="foto"><img src="${esc(m.foto)}" alt="Foto" loading="lazy"></button>` : ''}
+      <small>${wie(m)}, ${dag(m.datum)}${m.inzetbaar ? (m.inzetbaar === 'ja' ? ', inzetbaar' : ', niet inzetbaar') : ''}${klus() && L.getal(m.kosten) ? ', ' + euro(L.getal(m.kosten)) : ''}${m._wacht ? '<span class="wv">, wordt verstuurd</span>' : ''}</small>${mag ? `<button type="button" class="link klein" data-doe="intrek" data-id="${esc(m.id)}" data-boot="${esc(b.id)}">Klopt niet, intrekken</button>` : ''}</div></li>`;
+  }
+  function geschiedenis(p, alles) {
+    const ms = p.ms.slice().reverse(), toon = alles ? ms : ms.slice(0, 6), g = groepeer(toon, wk);
+    const w = [...g.keys()].sort((a, b) => L.weekSleutel(a, D.weken) < L.weekSleutel(b, D.weken) ? 1 : -1);
+    return (w.map(k => `<h3 class="week">${esc(k)}</h3><ul class="tijdlijn">${g.get(k).map(m => gebeurtenis(p, m)).join('')}</ul>`).join('') || '<p class="leeg">Nog niets gemeld.</p>') + (ms.length > toon.length ? `<button type="button" class="knop licht" data-doe="alles" data-id="${esc(p.b.id)}">Hele geschiedenis tonen (${ms.length})</button>` : '');
+  }
+  function scrItem(id) {
+    const p = item(id);
+    if (!p) { app.innerHTML = kop('Niet gevonden', { terug: '#/', tab: 'boten' }) + `<main><p>Deze code hoort niet bij een boot of zeil dat in de lijst staat.</p><p class="stil">Code: ${esc(id)}</p><a class="knop" href="#/">Zoek de boot op nummer</a></main>`; return; }
+    const b = p.b, z = b.categorie === 'zeil', url = '#/boot/' + encodeURIComponent(id), uit = !L.inVloot(b);
+    zetPlek(b.locatie); if (!uit) onthoud(id);
+    const reden = p.status === 'nee' || p.status === 'let' ? p.open.slice().reverse()[0] : null;
+    const verder = p.open.length > 1 ? ` en nog ${p.open.length - 1}` : '';
+    const thuis = thuisVan(p);
+    const zeilActies = z && kader() && !uit ? (p.maker
+      ? `<div class="verzet"><button type="button" class="knop groot" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${thuis}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuis))}</button><div class="knoppen">${plekken().filter(l => l.id !== thuis).map(l => `<button type="button" class="knop licht" data-doe="zeilterug" data-id="${esc(id)}" data-naar="${l.id}">Terug op ${esc(l.naam)}</button>`).join('')}${makers(thuis).filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop paars licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${ico('schaar')}Naar ${esc(makerNaam(l.id))}</button>`).join('')}</div></div>`
+      : `<div class="verzet"><h2>Dit zeil gaat naar</h2><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}${makers(b.locatie).map(l => `<button type="button" class="knop paars${l.ver ? ' licht' : ''}" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}">${ico('schaar')}${esc(l.naam)}</button>`).join('')}</div></div>`) : '';
+    app.innerHTML = kop(L.typeNaam(b), { terug: z ? '#/zeilen' : '#/', sub: locNaam(b.locatie), tab: z ? 'materiaal' : 'boten' }) + `<main class="itempag">
+      <section class="bord b-${uit ? 'onb' : p.status}"><div class="b-tag">${esc(b.nummer)}</div>
+        <div class="b-t"><p class="b-s">${ico(uit ? 'archief' : STATICO[p.status])}${uit ? 'Uit de vloot' : esc(statusTekst(p))}</p>
+        <p>${reden ? `${esc(reden.m.onderdeel)} ${esc(klein(L.SOORTEN[reden.m.soort] || 'stuk'))}${verder}` : p.status === 'maker' ? (p.verplaatst ? 'Sinds ' + dag(p.verplaatst.datum) : '') : p.oordeel ? '' : 'Er is nog niets gemeld of gecontroleerd.'}</p>
+        <small>${p.oordeel ? wie(p.oordeel) + ', ' + geleden(p.oordeel.datum) : ''}${z || uit ? '' : (p.oordeel ? '. ' : '') + (p.dezeWeek ? 'Deze week gecontroleerd.' : 'Deze week nog niet gecontroleerd.')}</small></div></section>
+      ${uit ? '' : `<div class="hoofdacties"><a class="knop groot" href="${url}/schade">${ico('let')}Schade melden</a><a class="knop groot licht" href="${url}/reparatie">${ico('sleutel')}Gemaakt</a><a class="knop groot licht" href="${url}/controle">${ico('controle')}${z ? 'Controle' : 'Bootcontrole'}</a></div>`}
+      ${zeilActies}
+      <div class="kolommen"><section><h2>Open meldingen${p.open.length ? ` <small>${p.open.length}</small>` : ''}</h2>
+      ${p.open.length ? p.open.slice().reverse().map(g => meldingKaart(g, b, { knoppen: `<div class="k-knoppen"><a class="knop mini" href="${url}/reparatie?ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a>${klus() && !g.klus.opgepakt ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(b.id)}">${ico('hand')}Ik pak dit op</button>` : ''}</div>` })).join('') : '<p class="leeg">Geen open meldingen.</p>'}
+      ${klus() ? `<h2>Meer</h2><div class="knoppen"><a class="knop licht" href="${url}/paspoort">${ico('paspoort')}Paspoort en kosten</a>${z || uit ? '' : `<a class="knop licht" href="#/verplaatsen?boot=${encodeURIComponent(id)}">${ico('wissel')}Naar andere locatie</a>`}${beheer() ? `<a class="knop licht" href="${url}/wijzigen">${ico('potlood')}Gegevens wijzigen</a><a class="knop licht" href="#/stickers?id=${encodeURIComponent(id)}">${ico('qr')}QR-sticker</a>` : ''}</div>` : ''}</section>
+      <section><h2>Geschiedenis</h2><div id="gesch">${geschiedenis(p)}</div></section></div></main>`;
+  }
+
+  // ---------- formulieren: schade, gemaakt, controle ----------
+  const jaNee = (b, def) => `<fieldset class="inzet"><legend>Is ${lid(b)} nu inzetbaar?</legend><div class="janee"><label class="keus ja"><input type="radio" name="inzetbaar" value="ja"${def === 'ja' ? ' checked' : ''}><span>${ico('goed')}Ja</span></label><label class="keus nee"><input type="radio" name="inzetbaar" value="nee"${def === 'nee' ? ' checked' : ''}><span>${ico('fout')}Nee</span></label></div></fieldset>`;
+  const fotoVeld = () => `<div class="fotoveld"><label class="knop licht">${ico('camera')}<span>Foto maken of kiezen</span><input type="file" accept="image/*"></label><div class="fprev"></div></div>`;
+  function weekVeld() {
+    const nu = D.weekNu, uit = [nu], v = L.ymd(new Date());
+    D.weken.filter(w => w.van <= v).forEach(w => { if (!uit.includes(w.label)) uit.push(w.label); });
+    for (let i = 1; i <= 12; i++) { const d = new Date(); d.setDate(d.getDate() - 7 * i); const l = L.weekLabel(d, D.weken); if (!uit.includes(l)) uit.push(l); }
+    uit.sort((a, b) => L.weekSleutel(a, D.weken) < L.weekSleutel(b, D.weken) ? 1 : -1);
+    return `<details class="eerder"><summary>Was het in een eerdere week?</summary><label class="veld"><span>Week</span><select name="week">${uit.map(w => `<option${w === nu ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select></label></details>`;
+  }
+  const doorWie = () => { const w = wieIk(); return `<p class="stil">Je meldt dit als ${esc(w.naam)}${w.rol ? ' (' + esc(w.rol) + ')' : ''}. <a href="#/ik?terug=${encodeURIComponent(location.hash)}">Wijzig</a></p>`; };
+  // Onderdelen op volgorde: wat bij dit type het vaakst stukgaat staat vooraan
+  function onderdelenVan(b) {
+    const z = b.categorie === 'zeil', lijst = (D.onderdelen[z ? 'Zeil' : b.type] || (b.categorie === 'motor' ? D.onderdelen.Buitenboordmotor : null) || []).slice();
+    const check = L.typeInfo(D, b).checklist || []; check.forEach(c => { if (!lijst.includes(c)) lijst.push(c); });
+    const n = {}; D.per.forEach(p => { if (z ? p.b.categorie === 'zeil' : p.b.type === b.type && p.b.categorie !== 'zeil') p.gebreken.forEach(g => { n[g.m.onderdeel] = (n[g.m.onderdeel] || 0) + 1; }); });
+    const s = (o) => (n[o] || 0) * 10 + (check.includes(o) ? 5 : 0);
+    return lijst.map((o, i) => [o, i]).sort((a, c) => s(c[0]) - s(a[0]) || a[1] - c[1]).map(x => x[0]);
+  }
+  function onderdeelKeuze(b, nm) {
+    const l = onderdelenVan(b), top = l.slice(0, 8), rest = l.slice(8);
+    const k = (o) => `<label class="keus"><input type="radio" name="${nm}" value="${esc(o)}"><span>${esc(o)}</span></label>`;
+    return `<div class="keuzes ond">${top.map(k).join('')}${rest.length ? `<button type="button" class="keus-meer" data-meer>Meer onderdelen</button><div class="rest" hidden>${rest.map(k).join('')}</div>` : ''}<label class="keus"><input type="radio" name="${nm}" value="__anders"><span>Iets anders</span></label></div>
+      <label class="veld anders" hidden><span>Welk onderdeel?</span><input name="${nm}_anders" maxlength="60" placeholder="Bijvoorbeeld: klemmetje voorlandvast"></label>`;
+  }
+  const soortKeuze = (nm) => `<div class="drie">${Object.keys(L.SOORTEN).map((k, i) => `<label class="keus"><input type="radio" name="${nm}" value="${k}"${i ? '' : ' checked'}><span>${L.SOORTEN[k]}</span></label>`).join('')}</div>`;
+  function bindVorm(f) {
+    f.addEventListener('click', (e) => { const x = e.target.closest('[data-meer]'); if (x) { x.nextElementSibling.hidden = false; x.remove(); } });
+    f.addEventListener('change', async (e) => {
+      const t = e.target;
+      if (t.type === 'radio' && t.closest('.ond')) { const a = t.closest('.ond').nextElementSibling; a.hidden = t.value !== '__anders'; if (!a.hidden) $('input', a).focus(); }
+      if (t.type === 'file' && t.files[0]) {
+        const v = t.closest('.fotoveld'), pr = $('.fprev', v); pr.textContent = 'Foto verkleinen…';
+        v._foto = await verklein(t.files[0], 1100, 0.62);
+        pr.innerHTML = v._foto ? `<img src="${v._foto}" alt="Gekozen foto"><button type="button" class="link" data-fotoweg>Weghalen</button>` : 'Deze foto kan niet worden geopend.';
+        $('label span', v).textContent = 'Andere foto';
+      }
+    });
+    f.addEventListener('click', (e) => { if (!e.target.closest('[data-fotoweg]')) return; const v = e.target.closest('.fotoveld'); v._foto = ''; $('.fprev', v).innerHTML = ''; $('input', v).value = ''; $('label span', v).textContent = 'Foto maken of kiezen'; });
+  }
+  const leesOnderdeel = (el, nm) => { const r = $(`input[name="${nm}"]:checked`, el); if (!r) return ''; return r.value === '__anders' ? $(`input[name="${nm}_anders"]`, el).value.trim() : r.value; };
+  const foutmelder = (f) => (tekst, el) => { const e = $('.fouttekst', f); e.textContent = tekst; e.hidden = false; $$('.mis', f).forEach(x => x.classList.remove('mis')); if (el) { el.classList.add('mis'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
+  const onderbalk = (t) => `<div class="onderbalk"><p class="fouttekst" hidden></p><button class="knop groot" type="submit">${t}</button></div>`;
+  const magMelden = () => { if (user()) return true; location.hash = '#/ik?terug=' + encodeURIComponent(location.hash); return false; };
+  const ZEILDEEL = /^(Grootzeil|Fok|Gennaker|Zeil)$/;
+
+  function scrSchade(id) {
+    const p = item(id); if (!p || !magMelden()) return p ? 0 : scrItem(id);
+    const b = p.b, url = '#/boot/' + encodeURIComponent(id);
+    app.innerHTML = kop('Schade melden', { terug: url, sub: naam(b), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      <fieldset id="f-ond"><legend>Wat is er stuk?</legend>${onderdeelKeuze(b, 'ond')}</fieldset>
+      <div id="welkzeil"></div>
+      <fieldset><legend>Wat is ermee?</legend>${soortKeuze('soort')}</fieldset>
+      ${jaNee(b, '')}
+      <label class="veld"><span>Toelichting</span><textarea name="wat" rows="2" maxlength="1500" placeholder="Bijvoorbeeld: doorgesleten bij het blok"></textarea><small>Een zin of een foto helpt de kluscommissie om meteen het goede mee te nemen.</small></label>
+      ${fotoVeld()}${weekVeld()}${doorWie()}${onderbalk('Schade melden')}</form></main>`;
+    const f = $('form'), mis = foutmelder(f); bindVorm(f);
+    let doel = b;   // het zeil met een nummer, als dat gekozen is
+    f.addEventListener('change', (e) => {
+      if (e.target.name === 'ond' && b.categorie !== 'zeil') {
+        const o = e.target.value, w = $('#welkzeil'); doel = b; w.innerHTML = ''; zetVraag();
+        const zs = ZEILDEEL.test(o) ? items(x => x.categorie === 'zeil' && x.type === b.type && x.soort === o && x.locatie === b.locatie).sort(opNummer) : [];
+        if (zs.length) w.innerHTML = `<fieldset><legend>Welk nummer staat er op het zeil?</legend><div class="keuzes">${zs.map(x => `<label class="keus nr"><input type="radio" name="zeilnr" value="${esc(x.b.id)}"><span>${esc(x.b.nummer)}</span></label>`).join('')}<label class="keus"><input type="radio" name="zeilnr" value=""><span>Weet ik niet</span></label></div></fieldset><fieldset id="zeildeel" hidden><legend>Wat aan het zeil?</legend><div class="keuzes">${(D.onderdelen.Zeil || ['Doek']).slice(0, 6).map((o, i) => `<label class="keus"><input type="radio" name="zeildeel" value="${esc(o)}"${i ? '' : ' checked'}><span>${esc(o)}</span></label>`).join('')}</div></fieldset>`;
+      }
+      if (e.target.name === 'zeilnr') { doel = e.target.value ? item(e.target.value).b : b; $('#zeildeel').hidden = !e.target.value; zetVraag(); }
+    });
+    const zetVraag = () => { $('.inzet', f).outerHTML = jaNee(doel, ''); };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), ond = leesOnderdeel(f, 'ond');
+      if (!ond) return mis('Kies wat er stuk is.', $('#f-ond'));
+      if (!fd.get('inzetbaar')) return mis('Geef aan of ' + lid(doel) + ' nog inzetbaar is.', $('.inzet', f));
+      const r = await sla([{ bootId: doel.id, type: 'schade', week: fd.get('week'), soort: fd.get('soort'), onderdeel: doel === b ? ond : fd.get('zeildeel') || 'Doek', beschrijving: (fd.get('wat') || '').trim(), inzetbaar: fd.get('inzetbaar'), foto: $('.fotoveld', f)._foto || '' }]);
+      ga(url); toast(doel === b ? 'Schade gemeld' : 'Gemeld bij ' + klein(naam(doel)), { ongedaan: () => ongedaan(r) });
+    };
+  }
+
+  function scrReparatie(id, q) {
+    const p = item(id); if (!p || !magMelden()) return p ? 0 : scrItem(id);
+    const b = p.b, url = '#/boot/' + encodeURIComponent(id), pre = (q.get('ref') || '').split(',').filter(Boolean), terug = q.get('van') === 'klussen' ? '#/klussen' : url;
+    const op = p.open.slice().reverse(), aan = (g) => pre.length ? pre.includes(g.m.id) : op.length === 1;
+    app.innerHTML = kop('Gemaakt', { terug, sub: naam(b), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      <fieldset id="f-ref"><legend>Wat heb je gemaakt?</legend>${op.map(g => `<label class="vinkrij"><input type="checkbox" name="refs" value="${esc(g.m.id)}"${aan(g) ? ' checked' : ''}><span><b>${esc(g.m.onderdeel)} ${esc(klein(L.SOORTEN[g.m.soort] || ''))}</b>${g.m.beschrijving ? `<small>${esc(g.m.beschrijving)}</small>` : ''}${g.staat !== 'open' ? `<em class="t-${g.staat}">${L.STAAT[g.staat]}</em>` : ''}</span></label>`).join('')}
+        <label class="vinkrij"><input type="checkbox" name="los" value="1"${op.length ? '' : ' checked'}><span><b>Iets dat nog niet gemeld was</b></span></label></fieldset>
+      <fieldset id="f-los"${op.length ? ' hidden' : ''}><legend>Welk onderdeel?</legend>${onderdeelKeuze(b, 'ond')}</fieldset>
+      <fieldset><legend>Hoe is het nu?</legend><div class="keuzes op3"><label class="keus"><input type="radio" name="opl" value="definitief" checked><span>Helemaal gemaakt</span></label><label class="keus"><input type="radio" name="opl" value="tijdelijk"><span>Tijdelijk opgelost</span></label><label class="keus"><input type="radio" name="opl" value="onderdeel"><span>Lukt niet, onderdeel nodig</span></label></div></fieldset>
+      ${jaNee(b, '')}
+      <label class="veld"><span id="t-wat">Wat heb je gedaan?</span><textarea name="wat" rows="2" maxlength="1500" placeholder="Bijvoorbeeld: nieuwe schoot erop"></textarea></label>
+      ${klus() ? `<label class="veld kort"><span>Kosten <small>als je ze weet</small></span><span class="metteken">€<input name="kosten" inputmode="decimal" autocomplete="off" placeholder="0"></span></label>` : ''}
+      ${fotoVeld()}${weekVeld()}${doorWie()}${onderbalk('Opslaan')}</form></main>`;
+    const f = $('form'), mis = foutmelder(f); bindVorm(f);
+    f.addEventListener('change', (e) => {
+      if (e.target.name === 'los') $('#f-los').hidden = !e.target.checked;
+      if (e.target.name === 'opl') { const o = e.target.value; $('#t-wat').textContent = o === 'onderdeel' ? 'Welk onderdeel is er nodig?' : o === 'tijdelijk' ? 'Wat heb je gedaan, en wat moet er nog?' : 'Wat heb je gedaan?'; $('[name=wat]', f).placeholder = o === 'onderdeel' ? 'Bijvoorbeeld: nieuwe hangbanden, 2 stuks' : o === 'tijdelijk' ? 'Bijvoorbeeld: met tape vastgezet, nieuw roerblad nodig' : 'Bijvoorbeeld: nieuwe schoot erop'; }
+    });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), refs = fd.getAll('refs'), los = fd.get('los'), opl = fd.get('opl'), wat = (fd.get('wat') || '').trim();
+      if (!refs.length && !los) return mis('Vink aan wat je hebt gemaakt.', $('#f-ref'));
+      const ond = los ? leesOnderdeel(f, 'ond') : '';
+      if (los && !ond) return mis('Kies welk onderdeel het was.', $('#f-los'));
+      if (opl === 'onderdeel' && !wat) return mis('Schrijf op welk onderdeel er nodig is, dan kan het besteld worden.', $('[name=wat]', f).closest('.veld'));
+      if (!fd.get('inzetbaar')) return mis('Geef aan of ' + lid(b) + ' nu inzetbaar is.', $('.inzet', f));
+      const basis = { bootId: id, week: fd.get('week'), inzetbaar: fd.get('inzetbaar') }, l = [], r2 = refs.slice();
+      // Iets dat niet gemeld was maar ook niet klaar is, moet wel op de klussenlijst komen: dan ook een schademelding maken
+      if (los && opl !== 'definitief') { const s = { id: Api.uid('m'), bootId: id, week: fd.get('week'), type: 'schade', soort: 'kapot', onderdeel: ond, beschrijving: wat, inzetbaar: fd.get('inzetbaar') }; l.push(s); r2.push(s.id); }
+      l.push(Object.assign({}, basis, { type: 'reparatie', refs: r2, oplossing: opl, onderdeel: los && opl === 'definitief' ? ond : '', beschrijving: wat, foto: $('.fotoveld', f)._foto || '', kosten: fd.get('kosten') ? L.getal(fd.get('kosten')) : '' }));
+      const r = await sla(l);
+      ga(terug); toast({ definitief: 'Mooi, gemaakt', tijdelijk: 'Opgeslagen als tijdelijk opgelost', onderdeel: 'Staat op de bestellijst' }[opl], { ongedaan: () => ongedaan(r) });
+    };
+  }
+
+  function scrControle(id) {
+    const p = item(id); if (!p || !magMelden()) return p ? 0 : scrItem(id);
+    const b = p.b, url = '#/boot/' + encodeURIComponent(id), z = b.categorie === 'zeil', op = p.open.slice().reverse();
+    let punten = L.typeInfo(D, b).checklist || []; if (z) punten = D.types.find(t => t.type === 'Zeil') ? D.types.find(t => t.type === 'Zeil').checklist : []; if (!punten.length) punten = onderdelenVan(b).slice(0, 6);
+    let nr = 0;
+    const blok = (punt) => { const n = ++nr; return `<div class="sm" data-n="${n}" data-punt="${esc(punt)}">${punt ? '' : `<div class="sm-ond">${onderdeelKeuze(b, 'o' + n)}</div>`}${soortKeuze('s' + n)}<label class="veld"><span>Toelichting</span><textarea rows="2" placeholder="Wat is er mis?"></textarea></label>${fotoVeld()}<button type="button" class="link klein" data-smweg>${punt ? 'Toch in orde' : 'Weghalen'}</button></div>`; };
+    app.innerHTML = kop(z ? 'Controle' : 'Bootcontrole', { terug: url, sub: naam(b), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      ${op.length ? `<fieldset><legend>Al gemeld. Is het nog zo?</legend>${op.map(g => `<div class="algemeld"><p><b>${esc(g.m.onderdeel)} ${esc(klein(L.SOORTEN[g.m.soort] || ''))}</b> ${esc(g.m.beschrijving)}</p><div class="twee"><label class="keus"><input type="radio" name="g-${esc(g.m.id)}" value="nog" checked><span>Nog steeds zo</span></label><label class="keus"><input type="radio" name="g-${esc(g.m.id)}" value="weg"><span>Is gemaakt</span></label></div></div>`).join('')}</fieldset>` : ''}
+      <fieldset><legend>Loop langs en tik aan wat niet in orde is</legend><div class="punten">${punten.map(x => `<div class="punt"><button type="button" class="puntknop" aria-pressed="false" data-punt="${esc(x)}">${ico('goed', 'pg')}${ico('fout', 'pf')}<span>${esc(x)}</span><small>in orde</small></button><div class="sms"></div></div>`).join('')}</div>
+      <div id="extra"></div><button type="button" class="knop licht" data-extra>${ico('plus')}Iets anders is niet in orde</button></fieldset>
+      ${jaNee(b, 'ja')}${weekVeld()}${doorWie()}${onderbalk('Alles in orde')}</form></main>`;
+    const f = $('form'), mis = foutmelder(f), bt = $('.onderbalk button', f); bindVorm(f);
+    let zelf = false;
+    const bij = () => {
+      const n = $$('.sm', f).length, w = $$('input[value=weg]:checked', f).length;
+      bt.textContent = n ? meer(n, 'schade melden', 'schades melden') : w ? 'Opslaan' : 'Alles in orde';
+      if (!zelf) $$('[name=inzetbaar]', f).forEach(r => { r.checked = r.value === 'ja' && !n; });
+    };
+    f.addEventListener('change', (e) => { if (e.target.name === 'inzetbaar') zelf = true; else bij(); });
+    f.addEventListener('click', (e) => {
+      const k = e.target.closest('.puntknop'), x = e.target.closest('[data-extra]'), w = e.target.closest('[data-smweg]');
+      if (k) { const aan = k.getAttribute('aria-pressed') !== 'true', s = k.nextElementSibling; k.setAttribute('aria-pressed', aan); $('small', k).textContent = aan ? 'niet in orde' : 'in orde'; s.innerHTML = aan ? blok(k.dataset.punt) + `<button type="button" class="link klein" data-nogeen>Nog iets mis met ${esc(klein(k.dataset.punt))}</button>` : ''; bij(); }
+      if (e.target.closest('[data-nogeen]')) { e.target.closest('[data-nogeen]').insertAdjacentHTML('beforebegin', blok(e.target.closest('.punt').querySelector('.puntknop').dataset.punt)); bij(); }
+      if (x) { $('#extra').insertAdjacentHTML('beforeend', blok('')); bij(); }
+      if (w) { const s = w.closest('.sm'), pt = s.closest('.punt'); s.remove(); if (pt && !$('.sm', pt)) $('.puntknop', pt).click(); bij(); }
+    });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(f), inz = fd.get('inzetbaar'), week = fd.get('week'), sch = [];
+      for (const s of $$('.sm', f)) {
+        const n = s.dataset.n, ond = s.dataset.punt || leesOnderdeel(s, 'o' + n);
+        if (!ond) return mis('Kies welk onderdeel niet in orde is.', s);
+        sch.push({ bootId: id, week, type: 'schade', soort: $(`input[name=s${n}]:checked`, s).value, onderdeel: ond, beschrijving: $('textarea', s).value.trim(), inzetbaar: inz, foto: $('.fotoveld', s)._foto || '' });
+      }
+      if (!inz) return mis('Geef aan of ' + lid(b) + ' nu inzetbaar is.', $('.inzet', f));
+      const weg = op.filter(g => fd.get('g-' + g.m.id) === 'weg');
+      const tel = {}; sch.forEach(s => { tel[s.onderdeel] = (tel[s.onderdeel] || 0) + 1; });
+      const nok = Object.keys(tel).map(k => tel[k] > 1 ? k + ' (' + tel[k] + '×)' : k);
+      const tekst = (nok.length ? 'Niet in orde: ' + nok.join(', ') : 'Alles in orde') + (weg.length ? '. Opgelost: ' + weg.map(g => g.m.onderdeel).join(', ') : '');
+      const r = await sla(weg.map(g => ({ bootId: id, week, type: 'reparatie', refs: [g.m.id], oplossing: 'definitief', beschrijving: 'Bij de controle bleek dit in orde.', inzetbaar: inz })).concat(sch, [{ bootId: id, week, type: 'controle', soort: 'bootcontrole', beschrijving: tekst, inzetbaar: inz }]));
+      const van = Api.lees(Api.P + 'ronde'); // vanuit het overzicht: door naar de volgende boot
+      ga(van ? '#/locatie/' + van : url); toast(sch.length ? 'Controle en ' + meer(sch.length, 'schade', 'schades') + ' opgeslagen' : naam(b) + ' gecontroleerd', { ongedaan: () => ongedaan(r) });
+    };
+  }
+
+  // ---------- materiaal: zeilen ----------
+  const segment = (l, aan) => `<div class="segment">${l.map(x => `<a href="${x[1]}"${x[0] === aan ? ' class="aan" aria-current="page"' : ''}>${x[2]}</a>`).join('')}</div>`;
+  const matSegment = (aan) => segment([['zeilen', '#/zeilen', 'Zeilen'], ['overig', '#/materiaal', 'Vesten en meer']], aan);
+  let keuze = null;   // aangevinkte zeilen (null = niet aan het kiezen)
+  function scrZeilen(q) {
+    const maker = isMaker(q.get('loc') || ''), loc = maker ? L.ZEILMAKER : (plekken().some(l => l.id === q.get('loc')) ? q.get('loc') : plek() || plekken()[0].id);
+    if (q.get('loc')) zetPlek(loc);
+    if (keuze && keuze.loc && keuze.loc !== loc) { keuze = null; document.body.classList.remove('kiest'); }   // keuze geldt voor één locatie
+    if (keuze) keuze.loc = loc;
+    const ligt = (l) => items((b, p) => b.categorie === 'zeil' && (l === L.ZEILMAKER ? p.maker : b.locatie === l)), hier = ligt(loc);
+    const g = groepeer(hier, p => p.b.type), stuk = hier.filter(p => p.status === 'nee').length, met = hier.filter(p => p.status === 'let').length;
+    const vandaan = maker ? null : items((b, p) => b.categorie === 'zeil' && p.maker && p.vorigePlek === loc);
+    const plaat = (p) => keuze ? `<button type="button" class="tag s-${p.status}${keuze.has(p.b.id) ? ' gekozen' : ''}" aria-pressed="${keuze.has(p.b.id)}" data-doe="kieszeil" data-id="${esc(p.b.id)}">${esc(p.b.nummer)}</button>` : `<button type="button" class="tag s-${p.status}" data-doe="zeil" data-id="${esc(p.b.id)}" aria-label="${esc(naam(p.b))}, ${klein(STATUS[p.status])}">${esc(p.b.nummer)}</button>`;
+    app.innerHTML = kop('Zeilen', { plek: loc, naar: '#/zeilen?loc=', zeilmaker: true, tab: 'materiaal' }) + `<main>${matSegment('zeilen')}
+      <div class="plekrij">${plekken().map(l => l.id).concat(L.ZEILMAKER).map(l => `<a href="#/zeilen?loc=${l}"${l === loc ? ' class="aan"' : ''}>${esc(locNaam(l))} <b>${ligt(l).length}</b></a>`).join('')}</div>
+      <div class="kopregel"><p>${maker ? meer(hier.length, 'zeil', 'zeilen') + ' bij de zeilmaker' : `${meer(hier.length, 'zeil', 'zeilen')} hier${stuk ? `, <b class="rood">${stuk} niet inzetbaar</b>` : ''}${met ? `, ${met} met een gebrek` : ''}${vandaan && vandaan.length ? `. Van hier bij de zeilmaker: ${vandaan.length}` : ''}`}</p>${kader() && hier.length ? `<button type="button" class="knop mini licht" data-doe="kiesaan">${keuze ? 'Klaar' : 'Meer tegelijk'}</button>` : ''}</div>
+      ${maker ? makers(plek()).map(k => { const l = hier.filter(p => p.b.locatie === k.id); return `<h2>${esc(k.naam)} <small>${l.length}</small></h2>${l.length ? `<div class="rijen">${l.sort((a, b) => a.verplaatst && b.verplaatst && a.verplaatst.datum < b.verplaatst.datum ? -1 : 1).map(p => { const t = thuisVan(p); return `<div class="rij maker">${keuze ? plaat(p) : tagLos(p)}<a class="r-t" href="#/boot/${encodeURIComponent(p.b.id)}"><b>${esc(L.typeNaam(p.b))}</b><small>Van ${esc(locNaam(t))}${p.verplaatst ? ', ' + open(p.verplaatst.datum) + ' weg' : ''}${p.open.length ? '. ' + esc(p.open.map(x => x.m.onderdeel + ' ' + klein(L.SOORTEN[x.m.soort])).join(', ')) : ''}</small></a>${kader() && !keuze ? `<button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(p.b.id)}" data-naar="${t}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(t))}</button>` : ''}</div>`; }).join('')}</div>` : '<p class="leeg">Hier zijn nu geen zeilen.</p>'}`; }).join('')
+        : hier.length ? legenda() + `<div class="soorten">${[...g.keys()].sort(typeSort).map(t => { const s = groepeer(g.get(t), p => p.b.soort); return `<section class="soort zeil"><h3>${esc(t)}</h3>${[...s.keys()].map(k => `<div class="zrij"><span>${esc(k)}</span><div class="tags">${s.get(k).sort(opNummer).map(plaat).join('')}</div></div>`).join('')}</section>`; }).join('')}</div>` : `<p class="leeg">Op ${esc(locNaam(loc))} liggen nu geen zeilen.</p>`}
+      ${keuze ? `<div class="kiesbalk"><p>${keuze.size ? meer(keuze.size, 'zeil', 'zeilen') + ' gekozen. Waar gaan ze heen?' : 'Tik de zeilen aan die je wilt verplaatsen.'}</p>${keuze.size ? `<div class="knoppen">${plekken().filter(l => l.id !== loc).map(l => `<button type="button" class="knop mini" data-doe="keuzenaar" data-naar="${l.id}">${maker ? 'Terug op ' : ''}${esc(l.naam)}</button>`).join('')}${maker ? '' : makers(loc).map(l => `<button type="button" class="knop mini paars${l.ver ? ' licht' : ''}" data-doe="keuzenaar" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}</div>` : ''}</div>` : ''}
+    </main>`;
+  }
+  function zeilVenster(id) {
+    const p = item(id), b = p.b, laatste = p.open[p.open.length - 1];
+    venster(`${vKop(esc(naam(b)), `<span class="t-${p.status}">${ico(STATICO[p.status])}${esc(statusTekst(p))}</span>${laatste ? `<br>${esc(laatste.m.onderdeel)} ${esc(klein(L.SOORTEN[laatste.m.soort]))}. ${esc(laatste.m.beschrijving)}` : ''}`)}
+      ${kader() ? `<h3>Dit zeil gaat naar</h3><div class="knoppen">${plekken().filter(l => l.id !== b.locatie).map(l => `<button type="button" class="knop licht" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${esc(l.naam)}</button>`).join('')}${makers(b.locatie).map(l => `<button type="button" class="knop paars${l.ver ? ' licht' : ''}" data-doe="zeilnaar" data-id="${esc(id)}" data-naar="${l.id}" data-dicht>${ico('schaar')}${esc(l.naam)}</button>`).join('')}</div>` : ''}
+      <h3>Of</h3><div class="knoppen"><a class="knop licht" href="#/boot/${encodeURIComponent(id)}/schade" data-dicht>${ico('let')}Schade melden</a>${p.open.length ? `<a class="knop licht" href="#/boot/${encodeURIComponent(id)}/reparatie" data-dicht>${ico('sleutel')}Gemaakt</a>` : ''}<a class="knop licht" href="#/boot/${encodeURIComponent(id)}" data-dicht>${ico('geschiedenis')}Alles over dit zeil</a></div>`);
+  }
+  // Zeilen verplaatsen. Terug van de zeilmaker = gemaakt en weer inzetbaar; de open meldingen gaan dan dicht.
+  async function zeilenNaar(ids, naar) {
+    const l = [];
+    ids.forEach(id => {
+      const p = item(id), van = p.b.locatie, terug = isMaker(van) && !isMaker(naar);
+      if (terug && p.open.length) l.push({ bootId: id, type: 'reparatie', refs: p.open.map(g => g.m.id), oplossing: 'definitief', beschrijving: 'Terug van ' + makerNaam(van) + '.', inzetbaar: 'ja' });
+      l.push({ bootId: id, type: 'verplaatsing', soort: van, actie: naar, inzetbaar: isMaker(naar) ? 'nee' : terug ? 'ja' : '' });
+    });
+    const r = await sla(l); keuze = null; teken(true);
+    const wat = ids.length === 1 ? L.typeNaam(item(ids[0]).b) + ' ' + item(ids[0]).b.nummer : ids.length + ' zeilen';
+    toast(isMaker(naar) ? wat + (ids.length === 1 ? ' is' : ' zijn') + ' bij ' + makerNaam(naar) : wat + (ids.length === 1 ? ' ligt' : ' liggen') + ' nu op ' + locNaam(naar), { ongedaan: () => ongedaan(r) });
+  }
+
+  // ---------- materiaal: vesten, pakken, helmen, ankers ----------
   const art = (id) => D.materiaal.artikelen.find(a => a.id === id) || { id, categorie: '', maat: id };
-  const artNaam = (id) => { const a = art(id); return a.categorie ? a.categorie + ' · ' + a.maat : id; };
-  function voorraad() {
-    const v = {}, tel = {};
-    const zet = (l, a, n) => { (v[l] = v[l] || {})[a] = n; };
-    const get = (l, a) => (v[l] && v[l][a]) || 0;
-    D.materiaal.log.slice().sort((x, y) => x.datum < y.datum ? -1 : 1).forEach(r => {
-      if (r.soort === 'telling') { zet(r.locatie, r.artikel, r.aantal); if (!tel[r.locatie] || tel[r.locatie].datum < r.datum) tel[r.locatie] = r; }
-      else if (r.soort === 'uit') zet(r.locatie, r.artikel, Math.max(0, get(r.locatie, r.artikel) - r.aantal));
-      else if (r.soort === 'terug' || r.soort === 'erbij') zet(r.locatie, r.artikel, get(r.locatie, r.artikel) + r.aantal);
-      else if (r.soort === 'verplaatst') { zet(r.locatie, r.artikel, Math.max(0, get(r.locatie, r.artikel) - r.aantal)); zet(r.naar, r.artikel, get(r.naar, r.artikel) + r.aantal); }
-    });
-    return { get, tel };
-  }
+  const artNaam = (id) => { const a = art(id); return a.categorie ? a.categorie + ' ' + a.maat : id; };
   const minimum = (l, a) => { const m = D.materiaal.minimum.find(x => x.locatie === l && x.artikel === a); return m ? m.minimum : 0; };
-  const perCat = () => { const c = {}; D.materiaal.artikelen.forEach(a => (c[a.categorie] = c[a.categorie] || []).push(a)); return c; };
-
-  const MAT_ICOON = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8 12 4l8.5 4-8.5 4-8.5-4Z"/><path d="M3.5 12 12 16l8.5-4"/><path d="M3.5 16 12 20l8.5-4"/></svg>';
-  function matBlok(loc) {
-    if (D.materiaal.ontbreekt || !D.materiaal.artikelen.length) return '';
-    const V = voorraad(), t = V.tel[loc], cats = perCat();
-    const items = Object.keys(cats).map(c => {
-      const tot = cats[c].reduce((s, a) => s + V.get(loc, a.id), 0);
-      const laag = cats[c].some(a => minimum(loc, a.id) && V.get(loc, a.id) < minimum(loc, a.id));
-      return `<span class="mb-i${laag ? ' laag' : ''}"><b>${t || tot ? tot : '–'}</b>${esc(c)}</span>`;
-    }).join('');
-    return `<a class="matblok" href="#/materiaal?loc=${loc}"><div class="mb-kop">${MAT_ICOON}<b>Algemeen materiaal</b><span class="pijl">›</span></div>
-      <div class="mb-items">${items}</div><div class="meta">${t ? 'Laatst geteld: ' + dag(t.datum) + ' door ' + esc(t.naam) : 'Nog niet geteld'}</div></a>`;
-  }
-
+  const MAT = { telling: 'Geteld', uit: 'Uit gebruik', terug: 'Terug in gebruik', erbij: 'Aangeschaft', verplaatst: 'Verplaatst' };
   function scrMateriaal(q) {
-    const loc = q.get('loc') && D.locaties.some(l => l.id === q.get('loc')) ? q.get('loc') : (gekozenLoc() || D.locaties[0].id);
-    kiesLoc(loc);
-    if (D.materiaal.ontbreekt) { app.innerHTML = header('Algemeen materiaal', locNaam(loc), '#/') + '<main><p class="leeg">Algemeen materiaal is nog niet beschikbaar. Het script in de sheet moet eerst worden bijgewerkt.</p></main>' + nav('mat'); return; }
-    const V = voorraad(), t = V.tel[loc], cats = perCat();
-    const log = D.materiaal.log.filter(r => r.locatie === loc || r.naar === loc).sort((x, y) => x.datum < y.datum ? 1 : -1).slice(0, 25);
-    const tabel = Object.keys(cats).map(c => `<div class="matcat"><div class="tl">${esc(c)}</div>${cats[c].map(a => {
-      const n = V.get(loc, a.id), min = minimum(loc, a.id), laag = min && n < min;
-      return `<div class="matrij${laag ? ' laag' : ''}"><span>${esc(a.maat)}</span><b>${t || n ? n : '–'}</b>${min ? `<small>min. ${min}</small>` : '<small></small>'}</div>`;
-    }).join('')}</div>`).join('');
-    const alle = kader() ? `<h2>Alle locaties</h2><div class="scrollx"><table class="mattab"><tr><th></th>${D.locaties.map(l => `<th>${esc(l.naam)}</th>`).join('')}<th>Totaal</th></tr>
-      ${D.materiaal.artikelen.map(a => { let tot = 0; const cells = D.locaties.map(l => { const n = V.get(l.id, a.id); tot += n; const laag = minimum(l.id, a.id) && n < minimum(l.id, a.id); return `<td class="${laag ? 'laag' : ''}">${n || '–'}</td>`; }).join(''); return `<tr><td>${esc(artNaam(a.id))}</td>${cells}<td><b>${tot}</b></td></tr>`; }).join('')}</table></div>` : '';
-    const regel = (r) => `<div class="ev mat-${r.soort}"><b>${MAT_SOORT[r.soort] || r.soort}${r.soort === 'telling' ? '' : ' · ' + r.aantal + '×'} ${esc(artNaam(r.artikel))}${r.soort === 'telling' ? ': ' + r.aantal : ''}${r.soort === 'verplaatst' ? ' · ' + esc(locNaam(r.locatie)) + ' → ' + esc(locNaam(r.naar)) : ''}</b>${r.opmerking ? `<div>${esc(r.opmerking)}</div>` : ''}<div class="meta">${wie(r)} · ${dag(r.datum)} · ${esc(r.week || weekLabel(r.datum))}</div></div>`;
-    // tellingen samenvatten: één regel per telmoment
-    const samen = []; log.forEach(r => { const p = samen[samen.length - 1]; if (r.soort === 'telling' && p && p.soort === 'telling' && p.datum === r.datum && p.naam === r.naam) p.n++; else samen.push(Object.assign({ n: 1 }, r)); });
-    app.innerHTML = header('Algemeen materiaal', locNaam(loc), '#/') + demoBanner() + `<main>
-      ${locKeuze(loc, l => '#/materiaal?loc=' + l)}
-      <p class="meta" style="margin-top:10px">${t ? 'Laatst geteld: ' + dag(t.datum) + ' door ' + wie(t) : 'Hier is nog niet geteld. Begin het seizoen met een telling.'}</p>
-      <div class="actions">
-        <a class="btn" href="#/materiaal/uit?loc=${loc}">− Uit gebruik melden (kapot of kwijt)</a>
-        <a class="btn ghost" href="#/materiaal/terug?loc=${loc}">+ Terug in gebruik (gemaakt of gevonden)</a>
-        ${kader() ? `<div class="drie"><a class="sbtn" href="#/materiaal/tellen?loc=${loc}">Tellen</a><a class="sbtn" href="#/materiaal/verplaatsen?loc=${loc}">⇄ Verplaatsen</a><a class="sbtn" href="#/materiaal/erbij?loc=${loc}">＋ Aangeschaft</a></div>` : ''}
-      </div>
-      <h2>Aantallen ${esc(locNaam(loc))}</h2>${tabel}
-      ${alle}
-      <h2>Logboek</h2>${samen.map(r => r.soort === 'telling' && r.n > 1 ? `<div class="ev mat-telling"><b>Telling: ${r.n} artikelen geteld</b>${r.opmerking ? `<div>${esc(r.opmerking)}</div>` : ''}<div class="meta">${wie(r)} · ${dag(r.datum)} · ${esc(r.week || weekLabel(r.datum))}</div></div>` : regel(r)).join('') || '<p class="leeg">Nog niets vastgelegd.</p>'}
-    </main>` + nav('mat');
+    const loc = plekken().some(l => l.id === q.get('loc')) ? q.get('loc') : (plek() || plekken()[0].id); if (q.get('loc')) zetPlek(loc);
+    const V = L.voorraad(D), t = V.tel[loc], c = groepeer(D.materiaal.artikelen, a => a.categorie);
+    const log = D.materiaal.log.filter(r => r.locatie === loc || r.naar === loc).sort((x, y) => x.datum < y.datum ? 1 : -1), samen = [];
+    log.forEach(r => { const p = samen[samen.length - 1]; if (r.soort === 'telling' && p && p.soort === 'telling' && p.datum.slice(0, 16) === r.datum.slice(0, 16) && p.naam === r.naam) p.n++; else samen.push(Object.assign({ n: 1 }, r)); });
+    app.innerHTML = kop('Materiaal', { plek: loc, naar: '#/materiaal?loc=', tab: 'materiaal' }) + `<main>${matSegment('overig')}
+      <div class="kopregel"><p>${t ? 'Geteld op ' + dag(t.datum) + ' door ' + esc(t.naam) + '.' : 'Hier is nog niet geteld.'} Tik op een regel als er iets kapot, kwijt of terug is.</p>${kader() ? `<a class="knop mini licht" href="#/materiaal/tellen?loc=${loc}">${ico('lijst')}Tellen</a>` : ''}</div>
+      <div class="matkol">${[...c].map(([k, as]) => `<section class="matcat"><h3>${esc(k)}</h3>${as.map(a => { const n = V.get(loc, a.id), min = minimum(loc, a.id), laag = min && n < min; return `<button type="button" class="matrij${laag ? ' laag' : ''}" data-doe="artikel" data-id="${esc(a.id)}" data-loc="${loc}"><span>${esc(a.maat)}</span>${laag ? `<small>minimaal ${min}</small>` : ''}<b>${V.bekend(loc, a.id) ? n : '–'}</b>${ico('rechts')}</button>`; }).join('')}</section>`).join('')}</div>
+      ${kader() ? `<div class="knoppen"><a class="knop licht" href="#/materiaal/verplaatsen?loc=${loc}">${ico('wissel')}Meer tegelijk naar een andere locatie</a></div>
+      <details class="blok"><summary>Alle locaties naast elkaar</summary><div class="scrollx"><table class="tabel"><thead><tr><th>Artikel</th>${plekken().map(l => `<th>${esc(l.naam)}</th>`).join('')}<th>Totaal</th></tr></thead><tbody>${D.materiaal.artikelen.map(a => { let s = 0; const x = plekken().map(l => { const n = V.get(l.id, a.id); s += n; return `<td${minimum(l.id, a.id) && n < minimum(l.id, a.id) ? ' class="rood"' : ''}>${V.bekend(l.id, a.id) ? n : '–'}</td>`; }).join(''); return `<tr><th>${esc(artNaam(a.id))}</th>${x}<td><b>${s}</b></td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
+      <details class="blok"><summary>Logboek</summary><ul class="tijdlijn">${samen.slice(0, 40).map(r => `<li class="gb ${r.soort === 'uit' ? 'g-schade' : r.soort === 'verplaatst' ? 'g-plek' : 'g-goed'}">${ico({ telling: 'lijst', uit: 'min', terug: 'plus', erbij: 'plus', verplaatst: 'wissel' }[r.soort] || 'lagen')}<div><b>${r.soort === 'telling' ? (r.n > 1 ? r.n + ' artikelen geteld' : esc(artNaam(r.artikel)) + ' geteld: ' + r.aantal) : `${MAT[r.soort]}: ${r.aantal}× ${esc(klein(artNaam(r.artikel)))}`}${r.soort === 'verplaatst' ? ', van ' + esc(locNaam(r.locatie)) + ' naar ' + esc(locNaam(r.naar)) : ''}</b>${r.opmerking ? `<p>${esc(r.opmerking)}</p>` : ''}<small>${wie(r)}, ${dag(r.datum)}</small></div></li>`).join('') || '<li class="leeg">Nog niets vastgelegd.</li>'}</ul></details></main>`;
   }
-
-  function scrMatForm(soort, q) {
-    if (!eisGebruiker()) return;
-    const loc = q.get('loc') || gekozenLoc() || D.locaties[0].id, V = voorraad(), cats = perCat(), u = user();
-    const titel = { uit: 'Uit gebruik melden', terug: 'Terug in gebruik', erbij: 'Aangeschaft', tellen: 'Tellen', verplaatsen: 'Materiaal verplaatsen' }[soort];
-    if (!titel) return scrMateriaal(q);
-    const kies = `<label class="fld">Artikel<select name="artikel" required><option value="">Kies…</option>${Object.keys(cats).map(c => `<optgroup label="${esc(c)}">${cats[c].map(a => `<option value="${esc(a.id)}">${esc(c)} · ${esc(a.maat)} (nu ${V.get(loc, a.id)})</option>`).join('')}</optgroup>`).join('')}</select></label>
-      <label class="fld">Aantal<input name="aantal" type="number" min="1" max="999" value="1" inputmode="numeric" required></label>`;
-    const lijst = (vul) => Object.keys(cats).map(c => `<div class="matcat"><div class="tl">${esc(c)}</div>${cats[c].map(a => `<label class="matin"><span>${esc(a.maat)}${vul ? '' : ` <small class="meta">(nu ${V.get(loc, a.id)})</small>`}</span><input type="number" min="0" max="9999" inputmode="numeric" name="n_${esc(a.id)}" value="${vul && V.tel[loc] ? V.get(loc, a.id) : ''}" placeholder="0"></label>`).join('')}</div>`).join('');
-    let body = '';
-    if (soort === 'uit') body = kies + `<fieldset><legend>Waarom?</legend><div class="seg">${['Kapot', 'Kwijt', 'Anders'].map((r, i) => `<label><input type="radio" name="reden" value="${r}" ${i === 0 ? 'checked' : ''}><span>${r}</span></label>`).join('')}</div></fieldset>
-      <label class="fld">Toelichting (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: rits stuk, scheur in de mouw"></label>`;
-    if (soort === 'terug') body = kies + `<label class="fld">Toelichting (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: gerepareerd, teruggevonden"></label>`;
-    if (soort === 'erbij') body = kies + `<label class="fld">Toelichting (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: nieuw besteld via kantoor"></label>`;
-    if (soort === 'tellen') body = `<p>Tel alles wat op ${esc(locNaam(loc))} ligt en vul per artikel het aantal in. Lege velden tellen als 0. ${V.tel[loc] ? 'De huidige aantallen staan al ingevuld.' : ''}</p>${lijst(true)}<label class="fld">Opmerking (optioneel)<input name="opmerking" value="${/^(4|5|6)$/.test(String(new Date().getMonth())) ? 'Telling begin seizoen' : ''}" placeholder="Bijvoorbeeld: telling begin seizoen"></label>`;
-    if (soort === 'verplaatsen') body = `<p>Vul in hoeveel er van ${esc(locNaam(loc))} naar een andere locatie gaat.</p>
-      <fieldset><legend>Naar</legend><div class="seg col">${D.locaties.filter(l => l.id !== loc).map((l, i) => `<label><input type="radio" name="naar" value="${l.id}" ${i === 0 ? 'checked' : ''}><span>${esc(l.naam)}</span></label>`).join('')}</div></fieldset>
-      ${lijst(false)}<label class="fld">Opmerking (optioneel)<input name="opmerking" placeholder="Bijvoorbeeld: drukke week op De Steven"></label>`;
-    app.innerHTML = header(titel, 'Algemeen materiaal · ' + locNaam(loc), '#/materiaal?loc=' + loc) + `<main><form class="form" novalidate>${body}
-      <div class="by">Door <b>${esc(u.naam)}</b> (${esc(u.rol)}) · ${esc(nuWeek())}</div><div class="err hidden"></div>
-      <button class="btn" type="submit">Opslaan</button></form></main>` + nav('mat');
-    const f = $('form');
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(f), err = $('.err', f), fout = (x) => { err.textContent = x; err.classList.remove('hidden'); };
-      const basis = { locatie: loc, naam: u.naam, rol: u.rol, week: nuWeek(), naar: '' };
-      let regels = [];
-      if (['uit', 'terug', 'erbij'].includes(soort)) {
-        const a = fd.get('artikel'), n = parseInt(fd.get('aantal'), 10);
-        if (!a) return fout('Kies een artikel.'); if (!(n > 0)) return fout('Vul een aantal in.');
-        let opm = (fd.get('opmerking') || '').trim();
-        if (soort === 'uit') opm = fd.get('reden') + (opm ? ': ' + opm : '');
-        regels = [Object.assign({}, basis, { soort, artikel: a, aantal: n, opmerking: opm })];
-      } else {
-        const opm = (fd.get('opmerking') || '').trim();
-        D.materiaal.artikelen.forEach(a => {
-          const n = parseInt(fd.get('n_' + a.id), 10) || 0;
-          if (soort === 'tellen') regels.push(Object.assign({}, basis, { soort: 'telling', artikel: a.id, aantal: n, opmerking: opm }));
-          else if (n > 0) regels.push(Object.assign({}, basis, { soort: 'verplaatst', artikel: a.id, aantal: n, naar: fd.get('naar'), opmerking: opm }));
-        });
-        if (soort === 'verplaatsen' && !regels.length) return fout('Vul bij minstens één artikel een aantal in.');
-        if (soort === 'verplaatsen') { const te = regels.filter(r => r.aantal > V.get(loc, r.artikel)); if (te.length && !(await vraag('Meer dan er ligt?', '', 'Bij ' + te.map(r => artNaam(r.artikel)).join(', ') + ' verplaats je meer dan er volgens de telling op ' + locNaam(loc) + ' ligt. Toch doorgaan?'))) return; }
-        if (soort === 'tellen' && !(await vraag('Telling opslaan', '', 'De aantallen van ' + locNaam(loc) + ' worden vervangen door deze telling.'))) return;
-      }
-      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Bezig…';
-      const r = await Api.addMateriaal(regels, code());
-      if (!r.ok) { if (r.code === 'toegang') return geenToegang(); fout(r.fout || 'Opslaan is mislukt.'); btn.disabled = false; btn.textContent = 'Opslaan'; return; }
-      await herlaad(); toast({ uit: 'Uit gebruik gezet', terug: 'Terug in gebruik', erbij: 'Toegevoegd', tellen: 'Telling opgeslagen', verplaatsen: 'Verplaatst naar ' + locNaam(fd.get('naar')) }[soort]);
-      location.hash = '#/materiaal?loc=' + loc;
+  async function slaMat(regels, tekst) {
+    const w = wieIk(), nu = Date.now();
+    const l = regels.map((r, i) => Object.assign({ id: Api.uid('a'), datum: new Date(nu + i).toISOString(), week: D.weekNu, naar: '', opmerking: '' }, w, r));
+    const qid = await Api.stuur({ actie: 'materiaal', regels: l }); D = Api.gegevens(); teken(true);
+    const om = { uit: 'terug', terug: 'uit', erbij: 'uit' };
+    toast(tekst, l.length === 1 && (om[l[0].soort] || l[0].soort === 'verplaatst') ? { ongedaan: async () => {
+      if (!(await Api.trekTerug(qid))) { const r = l[0]; await Api.stuur({ actie: 'materiaal', regels: [Object.assign({}, r, { id: Api.uid('a'), datum: new Date().toISOString(), opmerking: 'Ongedaan gemaakt' }, r.soort === 'verplaatst' ? { locatie: r.naar, naar: r.locatie } : { soort: om[r.soort] })] }); }
+      D = Api.gegevens(); teken(true); toast('Ongedaan gemaakt');
+    } } : null);
+  }
+  function artikelVenster(id, loc) {
+    if (!magMelden()) return;
+    const V = L.voorraad(D); let n = 1;
+    venster(`${vKop(esc(artNaam(id)), V.bekend(loc, id) ? `Nu ${V.get(loc, id)} op ${esc(locNaam(loc))}` : `Nog niet geteld op ${esc(locNaam(loc))}`)}
+      <div class="stap"><button type="button" class="rond" data-s="-1" aria-label="Eén minder">${ico('min')}</button><output>1</output><button type="button" class="rond" data-s="1" aria-label="Eén meer">${ico('plus')}</button></div>
+      <div class="knoppen"><button type="button" class="knop" data-w="Kapot">Kapot</button><button type="button" class="knop" data-w="Kwijt">Kwijt</button><button type="button" class="knop licht" data-w="terug">Weer terug</button>${kader() ? '<button type="button" class="knop licht" data-w="erbij">Nieuw gekocht</button>' : ''}</div>
+      ${kader() ? `<h3>Naar een andere locatie</h3><div class="knoppen">${plekken().filter(l => l.id !== loc).map(l => `<button type="button" class="knop licht" data-w="naar" data-naar="${l.id}">${esc(l.naam)}</button>`).join('')}</div>` : ''}
+      <label class="veld"><span>Toelichting <small>mag leeg blijven</small></span><input maxlength="200" placeholder="Bijvoorbeeld: rits stuk"></label>`, (d, dicht) => {
+      d.addEventListener('click', (e) => {
+        const s = e.target.closest('[data-s]'), w = e.target.closest('[data-w]');
+        if (s) { n = Math.max(1, Math.min(99, n + +s.dataset.s)); $('output', d).textContent = n; }
+        if (!w) return;
+        const o = $('input', d).value.trim(), nm = klein(artNaam(id)), k = w.dataset.w; dicht();
+        if (k === 'Kapot' || k === 'Kwijt') slaMat([{ locatie: loc, artikel: id, soort: 'uit', aantal: n, opmerking: k + (o ? ': ' + o : '') }], n + '× ' + nm + ' ' + k.toLowerCase());
+        else if (k === 'naar') slaMat([{ locatie: loc, artikel: id, soort: 'verplaatst', aantal: n, naar: w.dataset.naar, opmerking: o }], n + '× ' + nm + ' naar ' + locNaam(w.dataset.naar));
+        else slaMat([{ locatie: loc, artikel: id, soort: k, aantal: n, opmerking: o }], n + '× ' + nm + (k === 'terug' ? ' terug in gebruik' : ' erbij'));
+      });
     });
   }
+  function scrMatLijst(soort, q) {
+    if (!magMelden()) return;
+    const loc = plekken().some(l => l.id === q.get('loc')) ? q.get('loc') : (plek() || plekken()[0].id), V = L.voorraad(D), c = groepeer(D.materiaal.artikelen, a => a.categorie), tel = soort === 'tellen', mnd = new Date().getMonth();
+    app.innerHTML = kop(tel ? 'Tellen' : 'Materiaal verplaatsen', { terug: '#/materiaal?loc=' + loc, sub: locNaam(loc), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      <p>${tel ? 'Vul in wat je geteld hebt. Wat je leeg laat, blijft zoals het was.' : 'Vul in hoeveel er van ' + esc(locNaam(loc)) + ' naar een andere locatie gaat.'}</p>
+      ${tel ? '' : `<fieldset><legend>Naar</legend><div class="keuzes">${plekken().filter(l => l.id !== loc).map((l, i) => `<label class="keus"><input type="radio" name="naar" value="${l.id}"${i ? '' : ' checked'}><span>${esc(l.naam)}</span></label>`).join('')}</div></fieldset>`}
+      ${[...c].map(([k, as]) => `<fieldset class="matcat"><legend>${esc(k)}</legend>${as.map(a => `<label class="telrij"><span>${esc(a.maat)}</span><small>${V.bekend(loc, a.id) ? 'nu ' + V.get(loc, a.id) : 'nog niet geteld'}</small><input type="number" inputmode="numeric" min="0" max="9999" name="n_${esc(a.id)}" aria-label="${esc(artNaam(a.id))}"></label>`).join('')}</fieldset>`).join('')}
+      <label class="veld"><span>Opmerking <small>mag leeg blijven</small></span><input name="opm" maxlength="200" value="${tel && mnd >= 3 && mnd <= 6 ? 'Telling begin seizoen' : ''}"></label>
+      ${doorWie()}${onderbalk(tel ? 'Telling opslaan' : 'Verplaatsen')}</form></main>`;
+    const f = $('form'), mis = foutmelder(f);
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const fd = new FormData(f), opm = (fd.get('opm') || '').trim(), naar = fd.get('naar'), l = [];
+      D.materiaal.artikelen.forEach(a => { const s = fd.get('n_' + a.id); if (s === '' || s === null) return; const n = Math.max(0, parseInt(s, 10) || 0); if (tel) l.push({ locatie: loc, artikel: a.id, soort: 'telling', aantal: n, opmerking: opm }); else if (n) l.push({ locatie: loc, artikel: a.id, soort: 'verplaatst', aantal: n, naar, opmerking: opm }); });
+      if (!l.length) return mis('Vul bij minstens één artikel een aantal in.');
+      const te = tel ? [] : l.filter(r => V.bekend(loc, r.artikel) && r.aantal > V.get(loc, r.artikel));
+      if (te.length && !(await vraag('Meer dan er ligt?', 'Volgens de telling ligt er minder: ' + te.map(r => artNaam(r.artikel) + ' (nu ' + V.get(loc, r.artikel) + ')').join(', ') + '.', 'Toch verplaatsen'))) return;
+      ga('#/materiaal?loc=' + loc); slaMat(l, tel ? meer(l.length, 'artikel', 'artikelen') + ' geteld' : 'Verplaatst naar ' + locNaam(naar));
+    };
+  }
 
+  // ---------- overzicht per locatie (kader) ----------
+  function scrOverzicht(loc) {
+    if (!plekken().some(l => l.id === loc)) loc = plek() || plekken()[0].id;
+    zetPlek(loc); Api.wis(Api.P + 'ronde');
+    const hier = items(b => b.locatie === loc && b.categorie !== 'zeil'), n = (s) => hier.filter(p => p.status === s).length, gez = hier.filter(p => p.dezeWeek).length;
+    const g = groepeer(hier, p => p.b.type), nee = hier.filter(p => p.status === 'nee'), kl = L.klussen(D, { loc }).filter(x => x.b.categorie !== 'zeil');
+    const tijd = kl.filter(x => x.staat === 'tijdelijk'), best = L.bestellijst(D, loc), V = L.voorraad(D);
+    const laag = D.materiaal.minimum.filter(m => m.locatie === loc && V.bekend(loc, m.artikel) && V.get(loc, m.artikel) < m.minimum);
+    const zeil = items((b, p) => b.categorie === 'zeil' && (b.locatie === loc || (p.maker && p.vorigePlek === loc)));
+    const week = D.meldingen.filter(m => { const p = item(m.bootId); return p && p.b.locatie === loc && wk(m) === D.weekNu; }), tel = (t) => week.filter(m => m.type === t).length;
+    const wat = (p) => p.open.map(x => `${esc(x.m.onderdeel)} ${esc(klein(L.SOORTEN[x.m.soort] || ''))}${x.klus.besteld ? ' (besteld)' : x.klus.opgepakt ? ' (opgepakt door ' + esc(x.klus.opgepakt.naam) + ')' : x.staat === 'onderdeel' ? ' (onderdeel nodig)' : ''}`).join(', ');
+    app.innerHTML = kop('Overzicht', { plek: loc, naar: '#/locatie/', tab: 'overzicht' }) + `<main>
+      <div class="cijfers"><div class="c-ja"><b>${n('ja') + n('let')}</b><span>inzetbaar</span></div><div class="c-let"><b>${n('let')}</b><span>waarvan met gebrek</span></div><div class="c-nee"><b>${n('nee')}</b><span>niet inzetbaar</span></div></div>
+      <div class="voortgang"><p><b>${gez} van ${hier.length}</b> gecontroleerd in ${esc(klein(D.weekNu))}</p><div class="balk" role="img" aria-label="${gez} van ${hier.length} gecontroleerd"><i style="width:${hier.length ? 100 * gez / hier.length : 0}%"></i></div></div>
+      <div class="kolommen"><section>
+      <h2>Niet inzetbaar <small>${nee.length}</small></h2>${nee.length ? `<div class="rijen">${nee.sort((a, b) => a.oordeel.datum < b.oordeel.datum ? -1 : 1).map(p => `<a class="rij" href="#/boot/${encodeURIComponent(p.b.id)}">${tagLos(p)}<span class="r-t"><b>${esc(p.b.type)}</b><small>${wat(p) || 'Zie de pagina van de boot'}</small></span><time>${open(p.oordeel.datum)}</time>${ico('rechts')}</a>`).join('')}</div>` : '<p class="leeg">Alles is inzetbaar.</p>'}
+      <h2>Bestellijst <small>${best.filter(x => !x.besteld).length}</small></h2>${best.length ? `<ul class="lijst">${best.map(x => `<li${x.besteld ? ' class="gedaan"' : ''}><b>${x.klussen.length}× ${esc(x.onderdeel)}</b> voor ${esc(x.type)} ${x.klussen.map(k => esc(k.b.nummer)).join(', ')}${x.besteld ? ', besteld' : ''}</li>`).join('')}</ul>` : '<p class="leeg">Er hoeft niets besteld te worden.</p>'}
+      <h2>Tijdelijk opgelost <small>${tijd.length}</small></h2>${tijd.length ? `<ul class="lijst">${tijd.map(x => `<li><a href="#/boot/${encodeURIComponent(x.b.id)}">${esc(naam(x.b))}</a>: ${esc(klein(x.m.onderdeel))}, sinds ${dag(x.m.datum)}</li>`).join('')}</ul>` : '<p class="leeg">Niets tijdelijk opgelost.</p>'}
+      ${laag.length ? `<h2>Te weinig materiaal <small>${laag.length}</small></h2><ul class="lijst">${laag.map(m => `<li><a href="#/materiaal?loc=${loc}">${esc(artNaam(m.artikel))}</a>: ${V.get(loc, m.artikel)}, minimaal ${m.minimum}</li>`).join('')}</ul>` : ''}
+      <h2>Zeilen</h2><a class="samen" href="#/zeilen?loc=${loc}">${ico('zeil')}<span>${meer(zeil.filter(p => p.b.locatie === loc).length, 'zeil', 'zeilen')} hier, ${zeil.filter(p => p.status === 'nee').length} niet inzetbaar, ${zeil.filter(p => p.status === 'maker').length} bij de zeilmaker</span>${ico('rechts')}</a>
+      </section><section>
+      <h2>Per type</h2><div class="ptype"><div class="pt-kop"><span>Type</span><span>Totaal</span><span>Inzetbaar</span><span>Niet</span><span>Nog controleren</span></div>
+      ${[...g.keys()].sort(typeSort).map(t => { const l = g.get(t).sort(opNummer), ja = l.filter(p => p.status === 'ja' || p.status === 'let').length, ne = l.filter(p => p.status === 'nee').length, nc = l.filter(p => !p.dezeWeek); return `<details data-k="${esc(t)}"><summary><span>${esc(t)}</span><span>${l.length}</span><span class="t-ja">${ja || '–'}</span><span class="t-nee">${ne || '–'}</span><span>${nc.length || '–'}</span></summary><div class="pt-in">${nc.length ? `<p>Nog controleren</p><div class="tags">${nc.map(p => `<a class="tag s-${p.status}" href="#/boot/${encodeURIComponent(p.b.id)}/controle" data-ronde="${loc}">${esc(p.b.nummer)}</a>`).join('')}</div>` : ''}${l.length > nc.length ? `<p>Deze week gecontroleerd</p><div class="tags">${l.filter(p => p.dezeWeek).map(p => tag(p)).join('')}</div>` : ''}</div></details>`; }).join('')}</div>
+      <p class="stil">Tik op een type en dan op een nummer om die boot te controleren.</p>
+      <h2>Deze week</h2><p>${meer(tel('schade'), 'schademelding', 'schademeldingen')}, ${meer(tel('reparatie'), 'reparatie', 'reparaties')} en ${meer(tel('controle'), 'controle', 'controles')}.</p></section></div></main>`;
+  }
+
+  // ---------- klussen (HI en kluscommissie) ----------
+  function scrKlussen(q) {
+    const w = q.get('w') || 'doen', loc = q.get('loc') || '', cat = q.get('cat') || '', vrij = q.get('vrij') === '1';
+    const u = (o) => { const p = new URLSearchParams(q); Object.keys(o).forEach(k => o[k] ? p.set(k, o[k]) : p.delete(k)); const s = p.toString(); return '#/klussen' + (s ? '?' + s : ''); };
+    let l = L.klussen(D, { loc, cat }); const mijn = l.filter(g => g.klus.opgepakt && ikBen(g.klus.opgepakt)); const alle = l.length;
+    if (vrij) l = l.filter(g => !g.klus.opgepakt);
+    const kaart = (g) => meldingKaart(g, g.b, { boot: true, knoppen: isMaker(g.b.locatie) ? `<div class="k-knoppen"><button type="button" class="knop mini licht" data-doe="zeilterug" data-id="${esc(g.b.id)}" data-naar="${thuisVan(item(g.b.id))}">${ico('goed')}Weer inzetbaar op ${esc(locNaam(thuisVan(item(g.b.id))))}</button></div>` : `<div class="k-knoppen">${g.klus.opgepakt ? (ikBen(g.klus.opgepakt) ? `<button type="button" class="knop mini licht" data-doe="klus" data-actie="teruggegeven" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('terug')}Teruggeven</button>` : '') : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="opgepakt" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('hand')}Ik pak dit op</button>`}${g.klus.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="klus" data-actie="besteld" data-ref="${esc(g.m.id)}" data-boot="${esc(g.b.id)}">${ico('pakket')}Besteld</button>`}<a class="knop mini" href="#/boot/${encodeURIComponent(g.b.id)}/reparatie?van=klussen&ref=${encodeURIComponent(g.m.id)}">${ico('vink')}Gemaakt</a></div>` });
+    let in_ = '';
+    if (w === 'doen') { const g = groepeer(l, x => x.groep); in_ = Object.keys(L.KLUSGROEP).map(k => { const x = g.get(k) || [], K = L.KLUSGROEP[k]; return `<section class="kgroep kg-${k}"><h2>${K.naam} <small>${x.length}</small></h2><p class="stil">${K.uitleg.charAt(0).toUpperCase() + K.uitleg.slice(1)}</p>${x.map(kaart).join('') || '<p class="leeg">Niets.</p>'}</section>`; }).join(''); in_ = `<div class="kbord">${in_}</div>`; }
+    if (w === 'mijn') in_ = mijn.length ? `<div class="kbord een">${mijn.map(kaart).join('')}</div>` : '<p class="leeg">Je hebt nog niets opgepakt. Tik bij een klus op "Ik pak dit op", dan staat hij hier.</p>';
+    if (w === 'per') { const g = groepeer(l, x => x.klus.opgepakt ? x.klus.opgepakt.naam : ''); in_ = `<div class="kbord">${[...g.keys()].sort((a, b) => !a - !b || L.natuurlijk(a, b)).map(k => `<section class="kgroep"><h2>${k ? esc(k) : 'Nog van niemand'} <small>${g.get(k).length}</small></h2>${g.get(k).map(kaart).join('')}</section>`).join('')}</div>`; }
+    if (w === 'bestel') { const b = L.bestellijst(D, loc), rijB = (x) => `<li class="best${x.besteld ? ' gedaan' : ''}"><div><b>${x.klussen.length}× ${esc(x.onderdeel)}</b><span>${esc(x.type)}</span></div><div class="tags">${x.klussen.map(k => tag(item(k.b.id))).join('')}</div>${x.klussen.map(k => (k.laatste && k.laatste.beschrijving) || (k.klus.besteld && k.klus.besteld.beschrijving) ? `<p>${esc(k.b.nummer)}: ${esc(x.besteld ? k.klus.besteld.beschrijving : k.laatste.beschrijving)}</p>` : '').join('')}${x.besteld ? '' : `<button type="button" class="knop mini licht" data-doe="allebesteld" data-refs="${esc(x.klussen.map(k => k.b.id + '|' + k.m.id).join(','))}">${ico('pakket')}Besteld</button>`}</li>`;
+      in_ = `<div class="kolommen"><section><h2>Nog bestellen <small>${b.filter(x => !x.besteld).length}</small></h2><ul class="bestel">${b.filter(x => !x.besteld).map(rijB).join('') || '<li class="leeg">Er hoeft niets besteld te worden.</li>'}</ul></section><section><h2>Besteld <small>${b.filter(x => x.besteld).length}</small></h2><ul class="bestel">${b.filter(x => x.besteld).map(rijB).join('') || '<li class="leeg">Er is niets onderweg.</li>'}</ul></section></div>`; }
+    app.innerHTML = kop('Klussen', { sub: 'Wat nog gemaakt moet worden', tab: 'klussen' }) + `<main class="breed">
+      ${segment([['doen', u({ w: '' }), `Te doen <b>${alle}</b>`], ['mijn', u({ w: 'mijn' }), `Van mij <b>${mijn.length}</b>`], ['per', u({ w: 'per' }), 'Per klusser'], ['bestel', u({ w: 'bestel' }), 'Bestellijst']], w)}
+      <div class="filters"><label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${plekken().map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
+      ${w === 'bestel' ? '' : `<label><span>Soort</span><select data-filter="cat"><option value="">Alles</option>${L.CAT_VOLGORDE.map(c => `<option value="${c}"${c === cat ? ' selected' : ''}>${L.CATEGORIE[c].meer}</option>`).join('')}</select></label>`}
+      ${w === 'doen' ? `<label class="schuif"><input type="checkbox" data-filter="vrij" value="1"${vrij ? ' checked' : ''}><span>Alleen wat nog van niemand is</span></label>` : ''}</div>
+      ${in_}<div class="knoppen onder"><a class="knop licht" href="#/verplaatsen${loc ? '?van=' + loc : ''}">${ico('wissel')}Boten naar een andere locatie</a></div></main>`;
+  }
+
+  // ---------- boten verplaatsen ----------
   function scrVerplaatsen(q) {
-    if (!eisGebruiker()) return;
-    const eenBoot = q.get('boot') ? boot(q.get('boot')) : null;
-    const van = eenBoot ? eenBoot.locatie : (q.get('van') || gekozenLoc() || D.locaties[0].id);
-    const bs = eenBoot ? [eenBoot] : D.boten.filter(b => actief(b) && b.locatie === van);
-    const types = {}; bs.forEach(b => (types[b.type] = types[b.type] || []).push(b));
-    app.innerHTML = header('Boten verplaatsen', eenBoot ? bootNaam(eenBoot) : 'Vanaf ' + locNaam(van), eenBoot ? '#/boot/' + eenBoot.id : '#/beheer') + `<main><form class="form">
-      ${eenBoot ? `<p>Deze boot ligt nu op <b>${esc(locNaam(van))}</b>.</p>` : `<p>Kies de locatie waar de boten nu liggen, vink aan welke boten verhuizen en kies waar ze heen gaan. De QR-stickers blijven gewoon geldig.</p>
-      <fieldset><legend>Van</legend>${locKeuze(van, l => '#/verplaatsen?van=' + l)}</fieldset>
-      <fieldset><legend>Welke boten? <small class="meta" style="font-weight:400">(${bs.length} op deze locatie)</small></legend>
-        <label class="opt"><input type="checkbox" id="alles"><span><b>Alles van ${esc(locNaam(van))}</b></span></label>
-        ${Object.keys(types).sort(typeVolgorde).map(t => `<div class="vgroep"><label class="opt vt"><input type="checkbox" class="typecb" data-type="${esc(t)}"><span><b>${esc(t)}</b> <small>(${types[t].length})</small></span></label>
-          <div class="chips pad">${types[t].map(b => `<label class="vchip"><input type="checkbox" name="boot" value="${esc(b.id)}" data-type="${esc(t)}"><span>${esc(b.nummer)}</span></label>`).join('')}</div></div>`).join('') || '<p class="leeg">Geen boten op deze locatie.</p>'}
-      </fieldset>`}
-      ${eenBoot ? `<input type="hidden" name="boot" value="${esc(eenBoot.id)}">` : ''}
-      <fieldset><legend>Naar</legend><div class="seg col">${D.locaties.filter(l => l.id !== van).map((l, i) => `<label><input type="radio" name="naar" value="${l.id}" ${i === 0 ? 'checked' : ''}><span>${esc(l.naam)}</span></label>`).join('')}</div></fieldset>
-      <label class="fld">Week<select name="week">${weekOpties().map(w => `<option ${w === nuWeek() ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select></label>
-      <label class="fld">Opmerking (optioneel)<input name="beschrijving" placeholder="Bijvoorbeeld: winterstalling, of extra boten voor een drukke week"></label>
-      <div class="err hidden"></div>
-      <button class="btn" type="submit">Verplaatsen</button></form></main>` + nav('beheer');
-    const f = $('form'), alles = $('#alles');
-    if (alles) alles.addEventListener('change', () => $$('input[name=boot], .typecb', f).forEach(c => c.checked = alles.checked));
-    $$('.typecb', f).forEach(tc => tc.addEventListener('change', () => $$(`input[name=boot][data-type="${CSS.escape(tc.dataset.type)}"]`, f).forEach(c => c.checked = tc.checked)));
-    f.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const fd = new FormData(f), ids = fd.getAll('boot'), naar = fd.get('naar'), err = $('.err', f), u = user();
-      if (!ids.length) { err.textContent = 'Vink minstens één boot aan.'; err.classList.remove('hidden'); return; }
-      if (!naar) { err.textContent = 'Kies waar de boten heen gaan.'; err.classList.remove('hidden'); return; }
-      if (ids.length > 1 && !(await vraag('Boten verplaatsen', '', ids.length + ' boten gaan van ' + locNaam(van) + ' naar ' + locNaam(naar) + '.'))) return;
-      const btn = $('button[type=submit]', f); btn.disabled = true; btn.textContent = 'Bezig…';
-      const lijst = ids.map(id => ({ bootId: id, week: fd.get('week') || nuWeek(), type: 'verplaatsing', soort: van, actie: naar, naam: u.naam, rol: u.rol, beschrijving: (fd.get('beschrijving') || '').trim(), inzetbaar: '', onderdeel: '', oplossing: '', refs: [], foto: '' }));
-      const r = await Api.addMeldingen(lijst, code());
-      if (!r.ok) { if (r.code === 'toegang') return geenToegang(); err.textContent = r.fout || 'Verplaatsen is mislukt.'; err.classList.remove('hidden'); btn.disabled = false; btn.textContent = 'Verplaatsen'; return; }
-      await herlaad(); kiesLoc(naar);
-      toast(ids.length === 1 ? 'Verplaatst naar ' + locNaam(naar) : ids.length + ' boten verplaatst naar ' + locNaam(naar));
-      location.hash = ids.length === 1 ? '#/boot/' + ids[0] : '#/';
-    });
+    if (!magMelden()) return;
+    const een = q.get('boot') ? item(q.get('boot')) : null, van = een ? een.b.locatie : (q.get('van') || plek() || plekken()[0].id), alles = van === '*';
+    const l = een ? [een] : items(b => b.categorie !== 'zeil' && (alles || b.locatie === van)), g = groepeer(l, p => p.b.type), terug = een ? '#/boot/' + encodeURIComponent(een.b.id) : '#/klussen';
+    app.innerHTML = kop(een ? 'Naar andere locatie' : 'Boten verplaatsen', { terug, sub: een ? naam(een.b) : '', tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      ${een ? `<p>${esc(naam(een.b))} ligt nu op ${esc(locNaam(van))}.</p><input type="hidden" name="boot" value="${esc(een.b.id)}">` : `<label class="veld"><span>Van</span><select id="van">${plekken().map(x => `<option value="${x.id}"${x.id === van ? ' selected' : ''}>${esc(x.naam)} (${items(b => b.categorie !== 'zeil' && b.locatie === x.id).length})</option>`).join('')}${beheer() ? `<option value="*"${alles ? ' selected' : ''}>Alle locaties</option>` : ''}</select></label>
+      <fieldset id="f-welk"><legend>Wat gaat er mee?</legend><label class="vinkrij"><input type="checkbox" id="alles"><span><b>Alles van ${esc(alles ? 'alle locaties' : locNaam(van))}</b></span></label>
+      ${[...g.keys()].sort(typeSort).map(t => `<div class="vgroep"><label class="vinkrij klein"><input type="checkbox" class="pertype"><span><b>${esc(t)}</b> <small>${g.get(t).length}</small></span></label><div class="keuzes">${g.get(t).sort(opNummer).map(p => `<label class="keus nr"><input type="checkbox" name="boot" value="${esc(p.b.id)}"><span>${esc(p.b.nummer)}</span></label>`).join('')}</div></div>`).join('') || '<p class="leeg">Hier liggen geen boten.</p>'}</fieldset>`}
+      <fieldset><legend>Waarheen?</legend><div class="keuzes op3">${plekken().filter(x => x.id !== van).map(x => `<label class="keus"><input type="radio" name="naar" value="${x.id}"><span>${esc(x.naam)}</span></label>`).join('')}${beheer() ? `<label class="keus"><input type="radio" name="naar" value="UIT"><span>${ico('archief')}Uit de vloot</span></label>` : ''}</div></fieldset>
+      <label class="veld"><span>Opmerking <small>mag leeg blijven</small></span><input name="opm" maxlength="200" placeholder="Bijvoorbeeld: winterstalling, of drukke week"></label>${doorWie()}${onderbalk('Verplaatsen')}</form></main>`;
+    const f = $('form'), mis = foutmelder(f);
+    if ($('#van')) $('#van').onchange = (e) => { location.replace('#/verplaatsen?van=' + e.target.value); };
+    f.addEventListener('change', (e) => { if (e.target.id === 'alles') $$('[name=boot],.pertype', f).forEach(c => { c.checked = e.target.checked; }); if (e.target.className === 'pertype') $$('[name=boot]', e.target.closest('.vgroep')).forEach(c => { c.checked = e.target.checked; }); if (e.target.name === 'naar') $('.onderbalk button', f).textContent = e.target.value === 'UIT' ? 'Uit de vloot halen' : 'Verplaatsen'; });
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const fd = new FormData(f), ids = fd.getAll('boot').filter(id => fd.get('naar') === 'UIT' || item(id).b.locatie !== fd.get('naar')), naar = fd.get('naar'), opm = (fd.get('opm') || '').trim();
+      if (!fd.getAll('boot').length) return mis('Kies minstens één boot.', $('#f-welk'));
+      if (!naar) return mis('Kies waar ze heen gaan.');
+      if (naar === 'UIT') { if (await uitVloot(ids, opm)) ga(een ? terug : '#/vloot'); return; }
+      if (ids.length > 1 && !(await vraag(ids.length + ' boten verplaatsen', (alles ? 'Alles wat je hebt aangevinkt' : 'Van ' + locNaam(van)) + ' naar ' + locNaam(naar) + '. De QR-stickers blijven gewoon werken.', 'Verplaatsen'))) return;
+      const r = await sla(ids.map(id => ({ bootId: id, type: 'verplaatsing', soort: item(id).b.locatie, actie: naar, beschrijving: opm })));
+      ga(terug); toast(ids.length === 1 ? naam(item(ids[0]).b) + ' ligt nu op ' + locNaam(naar) : ids.length + ' boten liggen nu op ' + locNaam(naar), { ongedaan: () => ongedaan(r) });
+    };
+  }
+  async function uitVloot(ids, reden) {
+    const t = await vraag(meer(ids.length, 'item', 'items') + ' uit de vloot halen', 'Ze verdwijnen uit de lijsten. De geschiedenis blijft bewaard en een beheerder kan ze terugzetten.', 'Uit de vloot halen', { rood: true, veld: reden ? '' : 'Waarom?', hint: 'Bijvoorbeeld: verkocht, total loss, afgeschreven' });
+    if (t === null) return false;
+    reden = reden || (t === 'ja' ? '' : t);
+    for (let i = 0; i < ids.length; i += 200) await slaBeheer({ actie: 'wijzigen', ids: ids.slice(i, i + 200), velden: { status: 'uit de vloot' } }, 'uit', reden);
+    toast(meer(ids.length, 'item is', 'items zijn') + ' uit de vloot', { ongedaan: async () => { await slaBeheer({ actie: 'wijzigen', ids, velden: { status: 'in de vloot' } }, 'terug'); teken(true); toast('Teruggezet'); } });
+    return true;
   }
 
-  function scrBeheer(q) {
-    const loc = q.get('loc') || (D.locaties[0] || {}).id, type = q.get('type') || '';
-    const base = location.origin + location.pathname.replace(/index\.html$/, '');
-    const bs = D.boten.filter(b => actief(b) && b.locatie === loc && (!type || b.type === type));
-    const types = [...new Set(D.boten.filter(b => b.locatie === loc).map(b => b.type))];
-    app.innerHTML = header('Beheer', 'QR-codes en instellingen') + demoBanner() + `<main class="beheer">
-      <section class="noprint">
-        <h2>Boten verplaatsen</h2>
-        <p>Verhuis een of meer boten naar een andere locatie, bijvoorbeeld naar de winterstalling of naar De Steven voor een drukke week.</p>
-        <a class="btn" href="#/verplaatsen?van=${loc}">⇄ Boten verplaatsen</a>
-        <h2>QR-code voor de opslag</h2>
-        <p>Hang deze code in de opslag van het algemene materiaal. Wie hem scant, komt direct bij het materiaal van deze locatie.</p>
-        <div class="stickers"><div class="stk"><div class="qr" data-url="${esc(base + '?m=' + encodeURIComponent(loc))}"></div><b>Algemeen materiaal</b><small>${esc(locNaam(loc))} · scan om te melden</small></div></div>
-        <h2>QR-stickers printen</h2>
-        <p>Elke QR-code verwijst naar <span class="mono">${esc(base)}?b=…</span> met het nummer van de boot. Een nieuwe boot voeg je toe in de Google Sheet (tabblad "Boten"). Daarna staat hij hier en kun je zijn sticker printen.</p>
-        <div class="filters">${D.locaties.map(l => `<a class="fchip ${loc === l.id ? 'on' : ''}" href="#/beheer?loc=${l.id}">${esc(l.naam)}</a>`).join('')}</div>
-        <div class="filters"><a class="fchip ${!type ? 'on' : ''}" href="#/beheer?loc=${loc}">Alle types</a>${types.map(t => `<a class="fchip ${type === t ? 'on' : ''}" href="#/beheer?loc=${loc}&type=${encodeURIComponent(t)}">${esc(t)}</a>`).join('')}</div>
-        <button class="btn" onclick="window.print()">Print ${bs.length} stickers</button>
-      </section>
-      <div class="stickers">${bs.map(b => `<div class="stk"><div class="qr" data-url="${esc(base + '?b=' + encodeURIComponent(b.id))}"></div><b>${esc(bootNaam(b))}</b><small>${esc(locNaam(b.locatie))} · scan om te melden</small></div>`).join('')}</div>
-      <section class="noprint">
-        <h2>Gegevens</h2>
-        ${Api.LIVE ? `<p>De app is gekoppeld aan de Google Sheet. Boten, onderdelen en weken pas je daar aan.</p>
-        <h2>Proefmeldingen voor een test</h2>
-        <p>Zet de voorbeeldmeldingen uit de demo (verzonnen namen) in de sheet, zodat testers een gevulde site zien. Bestaande meldingen blijven staan. Twee keer klikken geeft geen dubbele meldingen. Na de test verberg je ze in de sheet: zet een x in de kolom "verborgen" bij de meldingen waarvan de id begint met "demo-".</p>
-        <button class="btn ghost" id="seed">Proefmeldingen toevoegen</button><p class="meta" id="seedst"></p>` :
-        `<p>Dit is de demo. Wil je opnieuw beginnen met de voorbeeldmeldingen?</p><button class="btn ghost" id="reset">Demo herstellen</button>`}
-        <p class="meta">${D.boten.length} items · ${D.meldingen.length} meldingen · ${D.weken.length} weken in het rooster</p>
-      </section>
-    </main>` + nav('beheer');
-    $$('.qr').forEach(el => {
-      if (!window.qrcode) { el.textContent = 'QR'; return; }
-      const qr = qrcode(0, 'M'); qr.addData(el.dataset.url); qr.make();
-      el.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
-    });
-    const sd = $('#seed'); if (sd) sd.addEventListener('click', async () => {
-      const lijst = (window.DEMO_DATA.meldingen || []).filter(m => !D.meldingen.some(x => x.id === m.id) && D.boten.some(b => b.id === m.bootId));
-      if (!lijst.length) { toast('De proefmeldingen staan er al'); return; }
-      if (!(await vraag('Proefmeldingen toevoegen', '', lijst.length + ' voorbeeldmeldingen worden in de sheet gezet. Dit duurt ongeveer ' + Math.ceil(lijst.length * 1.5 / 60) + ' minuut. Houd deze pagina open.'))) return;
-      sd.disabled = true; const st = $('#seedst'); let ok = 0, wacht = 0;
-      for (const m of lijst) {
-        const r = await Api.addMelding(Object.assign({}, m, { week: weekLabel(m.datum), refs: (m.refs || []).slice() }));
-        if (r.wachtrij) wacht++; else ok++;
-        st.textContent = 'Bezig: ' + (ok + wacht) + ' van ' + lijst.length;
-      }
-      st.textContent = ok + ' proefmeldingen toegevoegd' + (wacht ? ', ' + wacht + ' worden later verstuurd' : '') + '.';
-      await herlaad(); toast('Proefmeldingen toegevoegd');
-    });
-    const r = $('#reset'); if (r) r.addEventListener('click', async () => { if (!(await vraag('Demo herstellen', '', 'Alle meldingen die je in de demo hebt gemaakt worden gewist.'))) return; Api.resetDemo(); await herlaad(); toast('Demo hersteld'); route(); });
+  // ---------- vloot: lijst, vervanging, paspoort ----------
+  const vlootSegment = (aan) => segment([['lijst', '#/vloot', 'Lijst'], ['vervanging', '#/vloot/vervanging', 'Vervanging']].concat(beheer() ? [['beheer', '#/beheer', 'Beheer']] : []), aan);
+  const signaal = (n) => `<span class="sig sig-${n}">${ico({ vervangen: 'fout', volgen: 'let', goed: 'goed', onb: 'klok' }[n])}${L.ADVIES[n]}</span>`;
+  const SORTEER = { type: 'Type en nummer', leeftijd: 'Oudste eerst', schades: 'Meeste schades', kosten: 'Hoogste reparatiekosten', signaal: 'Signaal' };
+  function scrVloot(q) {
+    const cat = L.CATEGORIE[q.get('cat')] ? q.get('cat') : 'boot', loc = q.get('loc') || '', type = q.get('type') || '', s = SORTEER[q.get('s')] ? q.get('s') : 'type';
+    const u = (o) => { const p = new URLSearchParams(q); Object.keys(o).forEach(k => o[k] ? p.set(k, o[k]) : p.delete(k)); const x = p.toString(); return '#/vloot' + (x ? '?' + x : ''); };
+    const gem = L.typeGemiddelden(D), nu = new Date(), incat = items(b => b.categorie === cat), n = (c) => items(b => b.categorie === c).length;
+    let l = incat.filter(p => (!loc || p.b.locatie === loc) && (!type || p.b.type === type)).map(p => ({ p, a: L.advies(D, p.b, gem, nu) }));
+    const op = { type: (a, b) => typeSort(a.p.b.type, b.p.b.type) || L.natuurlijk(a.p.b.soort || '', b.p.b.soort || '') || opNummer(a.p, b.p), leeftijd: (a, b) => (b.a.p.leeftijd || -1) - (a.a.p.leeftijd || -1), schades: (a, b) => b.a.p.schades2 - a.a.p.schades2, kosten: (a, b) => b.a.p.kosten2 - a.a.p.kosten2, signaal: (a, b) => b.a.punten - a.a.punten || b.a.p.kosten2 - a.a.p.kosten2 };
+    l.sort((a, b) => op[s](a, b) || op.type(a, b));
+    const oud = l.filter(x => x.a.p.leeftijd !== null), waarde = l.reduce((t, x) => t + x.a.p.prijs, 0), kosten = l.reduce((t, x) => t + (x.a.p.reeks.find(r => r.jaar === nu.getFullYear()) || { kosten: 0 }).kosten, 0);
+    app.innerHTML = kop('Vloot', { sub: 'Alles wat Vinea heeft', tab: 'vloot' }) + `<main class="breed">${vlootSegment('lijst')}
+      <div class="plekrij cats">${L.CAT_VOLGORDE.map(c => `<a href="${u({ cat: c === 'boot' ? '' : c, type: '' })}"${c === cat ? ' class="aan"' : ''}>${L.CATEGORIE[c].meer} <b>${n(c)}</b></a>`).join('')}</div>
+      <div class="filters"><label><span>Locatie</span><select data-filter="loc"><option value="">Alle locaties</option>${D.locaties.filter(x => cat === 'zeil' || !isMaker(x.id)).map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label>
+      <label><span>Type</span><select data-filter="type"><option value="">Alle types</option>${[...new Set(incat.map(p => p.b.type))].sort(typeSort).map(t => `<option${t === type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <label><span>Volgorde</span><select data-filter="s">${Object.keys(SORTEER).map(k => `<option value="${k === 'type' ? '' : k}"${k === s ? ' selected' : ''}>${SORTEER[k]}</option>`).join('')}</select></label>
+      ${beheer() ? `<a class="knop mini" href="#/toevoegen?soort=${cat}">${ico('plus')}Toevoegen</a>` : ''}</div>
+      <p class="kopregel">${meer(l.length, L.CATEGORIE[cat].een.toLowerCase(), L.CATEGORIE[cat].meer.toLowerCase())}${oud.length ? ', gemiddeld ' + Math.round(oud.reduce((t, x) => t + x.a.p.leeftijd, 0) / oud.length) + ' jaar oud' : ''}. Aangeschaft voor ${euro(waarde)}, reparaties in ${nu.getFullYear()}: ${euro(kosten)}.</p>
+      <div class="vlijst"><div class="v-kopr"><span>Nummer</span><span>Type</span><span>Locatie</span><span>Leeftijd</span><span>Aangeschaft</span><span>Schades 2 jaar</span><span>Reparaties 2 jaar</span><span>Signaal</span></div>
+      ${l.map(({ p, a }) => `<a class="v-rij" href="#/boot/${encodeURIComponent(p.b.id)}/paspoort">${tagLos(p)}<span class="v-type">${esc(L.typeNaam(p.b))}</span><span class="v-loc">${esc(locNaam(p.b.locatie))}</span><span class="v-oud">${a.p.leeftijd === null ? '–' : a.p.leeftijd + ' jaar'}</span><span class="v-koop">${a.p.koop || '–'}${a.p.prijs ? ', ' + euro(a.p.prijs) : ''}</span><span class="v-sch">${a.p.schades2}</span><span class="v-kos">${a.p.kosten2 ? euro(a.p.kosten2) : '–'}</span>${signaal(a.niveau)}</a>`).join('') || '<p class="leeg">Niets gevonden met deze keuze.</p>'}</div></main>`;
+  }
+  function scrVervanging(q) {
+    const cat = L.CATEGORIE[q.get('cat')] ? q.get('cat') : '', nu = new Date(), jaar = nu.getFullYear() + (nu.getMonth() >= 8 ? 1 : 0), gem = L.typeGemiddelden(D);
+    const l = items(b => !cat || b.categorie === cat).map(p => ({ p, a: L.advies(D, p.b, gem, nu) }));
+    const jaren = []; for (let j = jaar; j < jaar + 10; j++) jaren.push({ j, n: 0, som: 0, wat: {} });
+    let over = { n: 0, som: 0 }, zonder = 0, later = 0;
+    l.forEach(({ p, a }) => { const v = a.p.vervangJaar; if (!v) { zonder++; return; } const k = L.typeNaam(p.b); if (v < jaar) { over.n++; over.som += a.p.nieuw; return; } const x = jaren.find(y => y.j === v); if (!x) { later++; return; } x.n++; x.som += a.p.nieuw; x.wat[k] = (x.wat[k] || 0) + 1; });
+    const max = Math.max(1, ...jaren.map(x => x.som)), eerst = l.filter(x => x.a.niveau === 'vervangen').sort((a, b) => b.a.punten - a.a.punten || b.a.p.kosten2 - a.a.p.kosten2 || b.a.p.leeftijd - a.a.p.leeftijd);
+    const pt = groepeer(l, x => L.typeNaam(x.p.b)), gemi = (x, f) => x.reduce((t, y) => t + f(y), 0) / x.length;
+    app.innerHTML = kop('Vloot', { sub: 'Wanneer investeren?', tab: 'vloot' }) + `<main class="breed">${vlootSegment('vervanging')}
+      <div class="plekrij cats"><a href="#/vloot/vervanging"${cat ? '' : ' class="aan"'}>Alles</a>${L.CAT_VOLGORDE.map(c => `<a href="#/vloot/vervanging?cat=${c}"${c === cat ? ' class="aan"' : ''}>${L.CATEGORIE[c].meer}</a>`).join('')}</div>
+      <section class="blok"><h2>Verwachte vervanging per jaar</h2><p class="stil">Bouwjaar plus de verwachte levensduur, in euro's tegen de nieuwprijs van nu.</p>
+      <div class="staven" role="img" aria-label="${jaren.map(x => x.j + ': ' + euro(x.som)).join(', ')}">${jaren.map(x => `<button type="button" class="staaf" data-doe="staaf" data-tekst="${esc(x.j + ': ' + euro(x.som) + (x.n ? ', ' + Object.entries(x.wat).sort((a, b) => b[1] - a[1]).map(([k, n]) => n + '× ' + k).join(', ') : ''))}"><span class="s-w">${x.som ? (x.som >= 1000 ? Math.round(x.som / 1000) + 'k' : Math.round(x.som)) : ''}</span><i style="--h:${x.som ? Math.max(.01, x.som / max).toFixed(4) : 0}"></i><span class="s-j">'${String(x.j).slice(2)}</span></button>`).join('')}</div><p id="staaftekst" class="staaftekst">Tik op een jaar om te zien wat eraan komt.</p>
+      ${over.n ? `<p>${ico('let')}<b>${meer(over.n, 'item heeft', 'items hebben')} de verwachte levensduur al bereikt.</b> Alles tegelijk vervangen zou ${euro(over.som)} kosten. Welke het eerst aan de beurt zijn, staat hieronder.</p>` : ''}${zonder ? `<p class="stil">${meer(zonder, 'item heeft', 'items hebben')} nog geen bouwjaar of aanschafjaar en ${zonder === 1 ? 'telt' : 'tellen'} niet mee.</p>` : ''}</section>
+      <section><h2>Eerst aan de beurt <small>${eerst.length}</small></h2>${eerst.length ? `<div class="rijen">${eerst.slice(0, 15).map(({ p, a }) => `<a class="rij" href="#/boot/${encodeURIComponent(p.b.id)}/paspoort">${tagLos(p)}<span class="r-t"><b class="r-kop"><span>${esc(L.typeNaam(p.b))}, ${esc(locNaam(p.b.locatie))}</span><span>${euro(a.p.nieuw)}</span></b><small>${esc(a.redenen.join('. '))}.</small></span></a>`).join('')}</div>${eerst.length > 15 ? `<p class="stil">En nog ${eerst.length - 15}. Kies hierboven een soort om verder te kijken.</p>` : ''}` : '<p class="leeg">Er springt niets uit.</p>'}</section>
+      <section><h2>Kosten per type</h2><div class="scrollx"><table class="tabel"><thead><tr><th>Type</th><th>Aantal</th><th>Leeftijd</th><th>Levensduur</th><th>Schades per jaar</th><th>Reparatie per jaar</th><th>Nieuwprijs</th></tr></thead><tbody>${[...pt.keys()].sort((a, b) => gemi(pt.get(b), x => x.a.p.kosten2) - gemi(pt.get(a), x => x.a.p.kosten2)).map(k => { const x = pt.get(k), o = x.filter(y => y.a.p.leeftijd !== null); return `<tr><th>${esc(k)}</th><td>${x.length}</td><td>${o.length ? Math.round(gemi(o, y => y.a.p.leeftijd)) : '–'}</td><td>${x[0].a.p.levensduur || '–'}</td><td>${(gemi(x, y => y.a.p.schades2) / 2).toFixed(1).replace('.', ',')}</td><td>${euro(gemi(x, y => y.a.p.kosten2) / 2)}</td><td>${x[0].a.p.nieuw ? euro(x[0].a.p.nieuw) : '–'}</td></tr>`; }).join('')}</tbody></table></div><p class="stil">Gemiddelden per stuk over de laatste twee jaar. Levensduur en nieuwprijs zijn schattingen; je past ze aan in de Google Sheet, tabblad Types.</p></section></main>`;
+  }
+  function scrPaspoort(id) {
+    const x = item(id); if (!x) return scrItem(id);
+    const b = x.b, a = L.advies(D, b), p = a.p, url = '#/boot/' + encodeURIComponent(id), max = Math.max(1, ...p.reeks.map(r => r.kosten)), deel = p.leeftijd !== null && p.levensduur ? Math.min(1, p.leeftijd / p.levensduur) : 0;
+    const veld = (t, v) => `<div><dt>${t}</dt><dd>${v || '<span class="stil">niet ingevuld</span>'}</dd></div>`;
+    app.innerHTML = kop('Paspoort', { terug: url, sub: naam(b), tab: 'vloot' }) + `<main class="itempag">
+      <section class="pas"><div class="pas-kop"><div class="b-tag klein">${esc(b.nummer)}</div><div><h2>${esc(L.typeNaam(b))}</h2><p>${esc(locNaam(b.locatie))}${b.sectie ? ', sectie ' + esc(b.sectie) : ''}${L.inVloot(b) ? '' : ', uit de vloot'}</p></div>${signaal(a.niveau)}</div>
+      <p class="redenen">${esc(a.redenen.join('. '))}.</p>
+      <dl>${veld('Bouwjaar', p.bouw)}${veld('Aangeschaft', p.koop)}${veld('Aanschafprijs', p.prijs ? euro(p.prijs) : '')}${veld('Serienummer', esc(b.serienummer || ''))}${b.opmerking ? veld('Opmerking', esc(b.opmerking)) : ''}</dl>
+      ${beheer() ? `<a class="knop licht mini" href="${url}/wijzigen">${ico('potlood')}Gegevens wijzigen</a>` : ''}</section>
+      <div class="kolommen"><section><h2>Levensduur</h2>${p.leeftijd !== null && p.levensduur ? `<div class="leven"><div class="balk${deel >= 1 ? ' vol' : ''}"><i style="width:${100 * deel}%"></i></div><p><b>${p.leeftijd} van de ${p.levensduur} jaar.</b> ${p.vervangJaar > p.jaar ? 'Verwachte vervanging rond ' + p.vervangJaar + (p.nieuw ? ', nieuw kost ongeveer ' + euro(p.nieuw) : '') + '.' : 'De verwachte levensduur is ' + (p.vervangJaar === p.jaar ? 'dit jaar' : 'sinds ' + p.vervangJaar) + ' voorbij' + (p.nieuw ? '. Nieuw kost ongeveer ' + euro(p.nieuw) : '') + '.'}</p></div>` : '<p class="leeg">Vul het bouwjaar of aanschafjaar in om dit te zien.</p>'}
+      <h2>Kosten tot nu toe</h2><dl class="kosten">${veld('Aanschaf', p.prijs ? euro(p.prijs) : '')}<div><dt>Reparaties</dt><dd>${euro(p.kosten)}</dd></div>${p.perJaar ? `<div class="tot"><dt>Samen, per jaar in gebruik</dt><dd>${euro(p.perJaar)}</dd></div>` : ''}</dl>
+      <h2>Vaakst stuk</h2>${p.delen.some(d => d[1] > 1) ? `<ul class="lijst">${p.delen.filter(d => d[1] > 1).slice(0, 5).map(d => `<li><b>${d[1]}×</b> ${esc(d[0])}</li>`).join('')}</ul>` : `<p class="leeg">${p.schades ? 'Geen onderdeel is vaker dan één keer stukgegaan.' : 'Nog geen schades.'}</p>`}</section>
+      <section><h2>Schades en reparatiekosten per jaar</h2><table class="jaren"><thead><tr><th>Jaar</th><th>Schades</th><th colspan="2">Reparaties</th></tr></thead><tbody>${p.reeks.slice().reverse().map(r => `<tr><th>${r.jaar}</th><td>${r.schades || '–'}</td><td class="j-b"><i style="width:${100 * r.kosten / max}%"></i></td><td>${r.kosten ? euro(r.kosten) : '–'}</td></tr>`).join('')}</tbody></table>
+      <h2>Geschiedenis</h2><div id="gesch">${geschiedenis(x)}</div></section></div></main>`;
   }
 
-  // ---------- algemeen ----------
-  function vraag(titel, placeholder, tekst) {
-    return new Promise((res) => {
-      const o = document.createElement('div'); o.className = 'modal';
-      o.innerHTML = `<form class="mbox"><b>${esc(titel)}</b>${tekst ? `<p>${esc(tekst)}</p>` : ''}${placeholder ? `<textarea rows="3" placeholder="${esc(placeholder)}"></textarea>` : ''}
-        <div class="mrow"><button type="button" class="btn ghost" data-x>Annuleren</button><button class="btn" type="submit">${placeholder ? 'Opslaan' : 'Doorgaan'}</button></div></form>`;
-      document.body.appendChild(o);
-      const ta = $('textarea', o); if (ta) ta.focus();
-      $('[data-x]', o).onclick = () => { o.remove(); res(null); };
-      $('form', o).onsubmit = (e) => { e.preventDefault(); const v = ta ? ta.value : 'ok'; o.remove(); res(v || (ta ? '' : 'ok')); };
-    });
+  // ---------- toevoegen en wijzigen (beheer) ----------
+  const MERK = ['Tohatsu', 'Honda', 'Yamaha', 'Mercury'], PK = ['5', '6', '8', '9.9'], ZSOORT = ['Grootzeil', 'Fok', 'Gennaker', 'Spinnaker', 'Zeil'];
+  const pasVelden = (b, t) => `<div class="tweevak"><label class="veld"><span>Bouwjaar</span><input name="bouwjaar" inputmode="numeric" maxlength="4" value="${esc(b.bouwjaar || '')}" placeholder="2015"></label><label class="veld"><span>Aanschafjaar</span><input name="aanschafjaar" inputmode="numeric" maxlength="4" value="${esc(b.aanschafjaar || '')}" placeholder="2016"></label>
+      <label class="veld"><span>Aanschafprijs</span><span class="metteken">€<input name="aanschafprijs" inputmode="decimal" value="${esc(b.aanschafprijs || '')}" placeholder="0"></span></label><label class="veld"><span>Levensduur in jaren</span><input name="levensduur" inputmode="numeric" maxlength="3" value="${esc(b.levensduur || '')}" placeholder="${t && t.levensduur ? 'standaard ' + t.levensduur : ''}"></label></div>
+      <label class="veld"><span>Serienummer of zeilnummer</span><input name="serienummer" maxlength="60" value="${esc(b.serienummer || '')}"></label><label class="veld"><span>Opmerking</span><input name="opmerking" maxlength="300" value="${esc(b.opmerking || '')}" placeholder="Bijvoorbeeld: tweedehands gekocht in Lemmer"></label>`;
+  function leesPas(fd, mis) {
+    const v = {}, j = new Date().getFullYear() + 1;
+    for (const k of ['bouwjaar', 'aanschafjaar']) { const x = (fd.get(k) || '').trim(); if (x && !(/^\d{4}$/.test(x) && +x >= 1950 && +x <= j)) { mis('Vul bij ' + k + ' een jaartal van vier cijfers in.', $(`[name=${k}]`).closest('.veld')); return null; } v[k] = x ? +x : ''; }
+    v.aanschafprijs = (fd.get('aanschafprijs') || '').trim() ? L.getal(fd.get('aanschafprijs')) : ''; v.levensduur = (fd.get('levensduur') || '').trim() ? L.getal(fd.get('levensduur')) : '';
+    v.serienummer = (fd.get('serienummer') || '').trim(); v.opmerking = (fd.get('opmerking') || '').trim();
+    return v;
   }
-  function toast(t) { const el = document.createElement('div'); el.className = 'toast'; el.textContent = t; document.body.appendChild(el); setTimeout(() => el.remove(), 2600); }
-  async function herlaad() {
-    D = await Api.getAll();
-    D.materiaal = D.materiaal || { artikelen: [], minimum: [], log: [], ontbreekt: true };
-    // Huidige locatie = laatste verplaatsing; anders de locatie uit de sheet. Het boot-ID (en de QR-code) blijft altijd hetzelfde.
-    const laatste = {};
-    D.meldingen.filter(m => m.type === 'verplaatsing').sort((a, b) => a.datum < b.datum ? -1 : 1).forEach(m => laatste[m.bootId] = m);
-    D.boten.forEach(b => { b.thuis = b.thuis || b.locatie; const v = laatste[b.id]; b.locatie = v && D.locaties.some(l => l.id === v.actie) ? v.actie : b.thuis; });
+  let vorige = {};   // onthoudt je keuzes voor "Toevoegen en nog één"
+  function scrToevoegen(q) {
+    if (!magMelden()) return;
+    const c = q.get('soort');
+    if (!L.CATEGORIE[c] && c !== 'artikel') {
+      app.innerHTML = kop('Toevoegen', { terug: '#/beheer', tabs: false }) + `<main class="smal"><h2 class="vraagkop">Wat wil je toevoegen?</h2><div class="plekken">${L.CAT_VOLGORDE.map(k => `<a class="plekgroot" href="#/toevoegen?soort=${k}">${ico(L.CATEGORIE[k].icoon)}<span>${L.CATEGORIE[k].een}</span></a>`).join('')}<a class="plekgroot" href="#/toevoegen?soort=artikel">${ico('vest')}<span>Ander materiaal</span><small>Vesten, pakken, helmen</small></a></div></main>`; return;
+    }
+    if (c === 'artikel') return scrArtikel();
+    const C = L.CATEGORIE[c], v = vorige[c] || {}, types = D.types.filter(t => t.categorie === c && (c !== 'zeil')).map(t => t.type), bootTypes = [...new Set(D.boten.filter(b => b.categorie === 'boot' || b.categorie === 'surf').map(b => b.type).concat(D.types.filter(t => t.categorie === 'boot' || t.categorie === 'surf').map(t => t.type)))].sort(typeSort);
+    const kies = (nm, l, sel, anders) => `<select name="${nm}"><option value="">Kies…</option>${l.map(x => `<option${x === sel ? ' selected' : ''}>${esc(x)}</option>`).join('')}${anders ? `<option value="__nieuw">${anders}</option>` : ''}</select>`;
+    app.innerHTML = kop(C.een + ' toevoegen', { terug: '#/toevoegen', tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      ${c === 'boot' ? `<label class="veld"><span>Type</span>${kies('type', types, v.type, 'Ander type…')}</label><label class="veld" id="nieuwtype" hidden><span>Naam van het type</span><input name="type_nieuw" maxlength="40" placeholder="Bijvoorbeeld: Hobie Cat 16"></label>` : ''}
+      ${c === 'motor' ? `<fieldset><legend>Merk</legend><div class="keuzes">${MERK.map(m => `<label class="keus"><input type="radio" name="merk" value="${m}"${m === v.merk ? ' checked' : ''}><span>${m}</span></label>`).join('')}</div></fieldset><fieldset><legend>Vermogen</legend><div class="keuzes">${PK.map(m => `<label class="keus"><input type="radio" name="pk" value="${m}"${m === v.pk ? ' checked' : ''}><span>${m.replace('.', ',')} pk</span></label>`).join('')}</div></fieldset>` : ''}
+      ${c === 'zeil' ? `<label class="veld"><span>Van welke boot?</span>${kies('type', bootTypes, v.type)}</label><fieldset><legend>Soort zeil</legend><div class="keuzes">${ZSOORT.map(m => `<label class="keus"><input type="radio" name="zsoort" value="${m}"${m === v.zsoort ? ' checked' : ''}><span>${m === 'Zeil' ? 'Enige zeil' : m}</span></label>`).join('')}</div></fieldset>` : ''}
+      <label class="veld"><span>Nummer</span><input name="nummer" autocomplete="off" maxlength="200" placeholder="${c === 'zeil' ? 'Bijvoorbeeld 3 of 1-12' : c === 'motor' ? 'Bijvoorbeeld 27' : 'Bijvoorbeeld 054 of 054-058'}"><small id="voorbeeld">${c === 'zeil' ? 'Het nummer dat op het zeil staat.' : 'Het nummer van de tag. Meer tegelijk mag: 054-058 of 7, 9, 12.'}</small></label>
+      <fieldset><legend>Waar ligt ${C.lid.startsWith('het') ? 'het' : 'hij'} nu?</legend><div class="keuzes op3">${D.locaties.filter(x => c === 'zeil' || !isMaker(x.id)).map(x => `<label class="keus"><input type="radio" name="loc" value="${x.id}"${x.id === (v.loc || plek()) ? ' checked' : ''}><span>${esc(x.naam)}</span></label>`).join('')}</div></fieldset>
+      <fieldset class="inzet"><legend>Is ${C.lid} nu inzetbaar?</legend><div class="janee"><label class="keus ja"><input type="radio" name="inz" value="ja" checked><span>${ico('goed')}Ja</span></label><label class="keus nee"><input type="radio" name="inz" value="nee"><span>${ico('fout')}Nee</span></label></div></fieldset>
+      <details class="blok"${v.open ? ' open' : ''}><summary>Paspoort: bouwjaar, aanschaf en prijs <small>(mag later)</small></summary>${pasVelden(v.pas || {})}</details>
+      <div class="onderbalk"><p class="fouttekst" hidden></p><div class="tweeknop"><button class="knop groot" type="submit" name="k" value="klaar">Toevoegen</button><button class="knop groot licht" type="submit" name="k" value="nog">En nog één</button></div></div></form></main>`;
+    const f = $('form'), mis = foutmelder(f); let zeker = '';
+    f.addEventListener('change', (e) => { if (e.target.name === 'type' && $('#nieuwtype')) { $('#nieuwtype').hidden = e.target.value !== '__nieuw'; } });
+    $('[name=nummer]', f).addEventListener('input', (e) => { const n = L.nummers(e.target.value); $('#voorbeeld').textContent = n.length > 1 ? n.length + ' stuks: ' + n.slice(0, 12).join(', ') + (n.length > 12 ? '…' : '') : (c === 'zeil' ? 'Het nummer dat op het zeil staat.' : 'Het nummer van de tag. Meer tegelijk mag: 054-058 of 7, 9, 12.'); });
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const fd = new FormData(f), nog = e.submitter && e.submitter.value === 'nog';
+      let type = c === 'motorboot' ? 'Motorboot' : c === 'surf' ? 'Surfset' : (fd.get('type') === '__nieuw' ? (fd.get('type_nieuw') || '').trim() : fd.get('type') || '');
+      if (c === 'motor') { if (!fd.get('merk') || !fd.get('pk')) return mis('Kies het merk en het vermogen.'); type = 'Motor ' + fd.get('merk') + ' ' + fd.get('pk').replace('.', ',') + 'pk'; }
+      if (!type) return mis(c === 'zeil' ? 'Kies bij welke boot het zeil hoort.' : 'Kies het type.');
+      if (c === 'zeil' && !fd.get('zsoort')) return mis('Kies de soort zeil.');
+      const nrs = L.nummers(fd.get('nummer')); if (!nrs.length) return mis('Vul een nummer in.', $('[name=nummer]', f).closest('.veld'));
+      if (!fd.get('loc')) return mis('Kies waar ' + C.lid + ' nu ligt.');
+      const pas = leesPas(fd, mis); if (!pas) return;
+      const soort = c === 'zeil' ? fd.get('zsoort') : '', dub = items(b => b.categorie === c && b.type === type && (b.soort || '') === soort && nrs.some(n => n.toLowerCase() === b.nummer.toLowerCase()));
+      if (dub.length && zeker !== nrs.join()) { zeker = nrs.join(); return mis('Bestaat al: ' + dub.slice(0, 4).map(p => naam(p.b) + ' op ' + locNaam(p.b.locatie)).join(', ') + '. Klopt het toch? Tik dan nog een keer.', $('[name=nummer]', f).closest('.veld')); }
+      const t = D.types.find(x => x.type === type), code = (s) => s.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 14);
+      const its = nrs.map(n => Object.assign({ id: [c === 'zeil' ? 'ZEIL' : '', code(type), soort ? code(soort).slice(0, 5) : '', code(n), Math.random().toString(36).slice(2, 5).toUpperCase()].filter(Boolean).join('-'), categorie: c, type, soort, nummer: n, locatie: fd.get('loc'), sectie: t ? t.sectie : c === 'motor' || c === 'motorboot' ? 'Motor' : '', status: 'in de vloot' }, pas));
+      await slaBeheer({ actie: 'toevoegen', items: its }, 'toegevoegd', '', fd.get('inz'));
+      vorige[c] = { type: fd.get('type') === '__nieuw' ? type : fd.get('type'), merk: fd.get('merk'), pk: fd.get('pk'), zsoort: soort, loc: fd.get('loc'), open: $('details', f).open, pas: Object.assign({}, pas, { serienummer: '', opmerking: '' }) };
+      const tekst = nrs.length === 1 ? naam(its[0]) + ' toegevoegd' : nrs.length + ' toegevoegd';
+      if (nog) { scrToevoegen(q); window.scrollTo(0, 0); $('[name=nummer]').focus(); } else ga(its.length === 1 ? '#/boot/' + encodeURIComponent(its[0].id) : '#/vloot' + (c === 'boot' ? '' : '?cat=' + c));
+      toast(tekst);
+    };
+  }
+  function scrArtikel() {
+    const cats = [...new Set(D.materiaal.artikelen.map(a => a.categorie))];
+    app.innerHTML = kop('Ander materiaal toevoegen', { terug: '#/toevoegen', tabs: false }) + `<main class="smal"><form class="vorm" novalidate><p>Voor spullen die je per stuk telt en die geen eigen nummer hebben.</p>
+      <label class="veld"><span>Soort</span><input name="categorie" list="cats" maxlength="40" placeholder="Bijvoorbeeld: Zwemvesten of Peddels"><datalist id="cats">${cats.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <label class="veld"><span>Maat of omschrijving</span><input name="maat" maxlength="40" placeholder="Bijvoorbeeld: 15-25 kg"></label>${onderbalk('Toevoegen')}</form></main>`;
+    const f = $('form'), mis = foutmelder(f);
+    f.onsubmit = async (e) => { e.preventDefault(); const fd = new FormData(f), k = (fd.get('categorie') || '').trim(), m = (fd.get('maat') || '').trim(); if (!k || !m) return mis('Vul de soort en de maat of omschrijving in.');
+      if (D.materiaal.artikelen.some(a => a.categorie.toLowerCase() === k.toLowerCase() && a.maat.toLowerCase() === m.toLowerCase())) return mis('Dit artikel staat er al in.');
+      await Api.stuur({ actie: 'artikel', artikel: { id: Api.uid('ART').toUpperCase(), categorie: k, maat: m } }); D = Api.gegevens(); ga('#/materiaal'); toast(k + ' ' + m + ' toegevoegd'); };
+  }
+  function scrWijzigen(id) {
+    const x = item(id); if (!x || !magMelden()) return x ? 0 : scrItem(id);
+    const b = x.b, url = '#/boot/' + encodeURIComponent(id), z = b.categorie === 'zeil', uit = !L.inVloot(b);
+    const types = [...new Set(D.types.filter(t => z ? ['boot', 'surf'].includes(t.categorie) : t.categorie === b.categorie).map(t => t.type).concat([b.type]))].sort(typeSort);
+    app.innerHTML = kop('Gegevens wijzigen', { terug: url, sub: naam(b), tabs: false }) + `<main class="smal"><form class="vorm" novalidate>
+      <div class="tweevak"><label class="veld"><span>Nummer</span><input name="nummer" maxlength="60" value="${esc(b.nummer)}"></label><label class="veld"><span>${z ? 'Van welke boot' : 'Type'}</span><select name="type">${types.map(t => `<option${t === b.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label></div>
+      ${pasVelden(b, L.typeInfo(D, b))}<p class="stil">De QR-sticker blijft geldig, ook als je het nummer verandert.</p>${onderbalk('Opslaan')}</form>
+      <section class="blok"><h2>${uit ? 'Uit de vloot' : 'Verkocht of afgeschreven?'}</h2>${uit ? `<p>Dit item staat niet meer in de lijsten.</p><button type="button" class="knop licht" id="terugvl">${ico('herstel')}Terugzetten in de vloot</button>` : `<p>Haal ${lid(b)} uit de vloot. De geschiedenis blijft bewaard.</p><button type="button" class="knop licht roodtekst" id="uitvl">${ico('archief')}Uit de vloot halen</button>`}</section></main>`;
+    const f = $('form'), mis = foutmelder(f);
+    if ($('#uitvl')) $('#uitvl').onclick = async () => { if (await uitVloot([id])) ga('#/vloot' + (b.categorie === 'boot' ? '' : '?cat=' + b.categorie)); };
+    if ($('#terugvl')) $('#terugvl').onclick = async () => { await slaBeheer({ actie: 'wijzigen', ids: [id], velden: { status: 'in de vloot' } }, 'terug'); ga(url); toast(naam(b) + ' staat weer in de vloot'); };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const fd = new FormData(f), nr = (fd.get('nummer') || '').trim(); if (!nr) return mis('Vul een nummer in.');
+      const v = leesPas(fd, mis); if (!v) return; v.nummer = nr; v.type = fd.get('type');
+      const NAAM = { nummer: 'nummer', type: 'type', bouwjaar: 'bouwjaar', aanschafjaar: 'aanschafjaar', aanschafprijs: 'aanschafprijs', levensduur: 'levensduur', serienummer: 'serienummer', opmerking: 'opmerking' }, anders = Object.keys(v).filter(k => String(v[k]) !== String(b[k] == null ? '' : b[k]));
+      if (!anders.length) { ga(url); return; }
+      const velden = {}; anders.forEach(k => { velden[k] = v[k]; });
+      const reden = anders.map(k => NAAM[k] + (b[k] ? ' van ' + b[k] : '') + ' naar ' + (v[k] === '' ? 'leeg' : v[k])).join(', ');
+      await slaBeheer({ actie: 'wijzigen', ids: [id], velden }, 'gewijzigd', reden.charAt(0).toUpperCase() + reden.slice(1));
+      ga(url + '/paspoort'); toast('Gegevens opgeslagen');
+    };
   }
 
-  function route() {
-    const h = location.hash.slice(1) || '/';
-    const [p, qs] = h.split('?'); const q = new URLSearchParams(qs || '');
-    const seg = p.split('/').filter(Boolean);
-    window.scrollTo(0, 0);
-    if (seg[0] === 'ik') return scrIk(q);
-    if (niveau() < 1 || !D) return scrWelkom(seg[0] === 'welkom' ? q.get('terug') : (seg[0] === 'toegang' ? q.get('terug') : '#' + h));
-    if (!seg.length) { if (q.get('loc')) kiesLoc(q.get('loc')); return scrStart(); }
-    if (seg[0] === 'locatie' && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
-    if (seg[0] === 'locatie') return scrLocatie(seg[1]);
-    if (seg[0] === 'boot' && seg[2] === 'controle') return scrControle(decodeURIComponent(seg[1]));
-    if (seg[0] === 'boot' && seg[2]) return scrForm(decodeURIComponent(seg[1]), seg[2], q);
-    if (seg[0] === 'boot') return scrBoot(decodeURIComponent(seg[1]));
-    if (seg[0] === 'ik') return scrIk(q);
-    if (seg[0] === 'toegang') return scrCode(q);
-    if ((seg[0] === 'klussen' && !klus()) || (seg[0] === 'beheer' && !beheer())) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
-    if (seg[0] === 'materiaal' && seg[1] && ['tellen', 'verplaatsen', 'erbij'].includes(seg[1]) && !kader()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
-    if (seg[0] === 'materiaal' && seg[1]) return scrMatForm(seg[1], q);
-    if (seg[0] === 'materiaal') return scrMateriaal(q);
-    if (seg[0] === 'verplaatsen' && !klus()) { location.hash = '#/toegang?terug=' + encodeURIComponent('#' + h); return; }
-    if (seg[0] === 'verplaatsen') return scrVerplaatsen(q);
-    if (seg[0] === 'klussen') return scrKlussen(q);
-    if (seg[0] === 'beheer') return scrBeheer(q);
-    scrStart();
+  // ---------- beheer ----------
+  function scrBeheer() {
+    const uit = [...D.per.values()].filter(p => !L.inVloot(p.b)), leeg = items(b => !b.bouwjaar && !b.aanschafjaar).length;
+    app.innerHTML = kop('Vloot', { sub: 'Beheer', tab: 'vloot' }) + `<main class="breed">${vlootSegment('beheer')}
+      <div class="beheer"><section class="blok"><h2>Toevoegen</h2><p>Een nieuwe boot, motor, surfset of nieuw zeil. Alleen het nummer en de locatie zijn nodig, de rest mag later.</p><div class="knoppen">${L.CAT_VOLGORDE.map(k => `<a class="knop licht" href="#/toevoegen?soort=${k}">${ico(L.CATEGORIE[k].icoon)}${L.CATEGORIE[k].een}</a>`).join('')}<a class="knop licht" href="#/toevoegen?soort=artikel">${ico('vest')}Ander materiaal</a></div></section>
+      <section class="blok"><h2>QR-stickers</h2><p>Print de stickers voor boten, motoren of zeilen, of de code voor de materiaalopslag.</p><div class="knoppen"><a class="knop licht" href="#/stickers">${ico('printer')}Stickers maken</a></div></section>
+      <section class="blok"><h2>Verplaatsen en opruimen</h2><p>Boten naar een andere locatie, of uit de vloot als ze verkocht of afgeschreven zijn.</p><div class="knoppen"><a class="knop licht" href="#/verplaatsen">${ico('wissel')}Boten verplaatsen</a><button type="button" class="knop licht roodtekst" data-doe="leegmaken">${ico('archief')}Nieuwe start: hele vloot eruit</button></div></section>
+      <section class="blok"><h2>Gegevens</h2><p>${items(() => true).length} items in de vloot, ${D.meldingen.length} meldingen.${leeg ? ` Bij ${leeg} ontbreekt het bouwjaar en aanschafjaar.` : ''}</p>${TEST ? `<p>Dit is de testversie. Wat je hier doet, blijft op dit apparaat.</p><div class="knoppen"><button type="button" class="knop licht" data-doe="demoherstel">${ico('herstel')}Proefgegevens terugzetten</button></div>` : `<p class="stil">Codes, weekrooster, onderdelen, checklists, levensduur en nieuwprijzen pas je aan in de Google Sheet.</p><div class="knoppen"><button type="button" class="knop licht" data-doe="proefvullen">${ico('plus')}Proefgegevens toevoegen</button>${D.meldingen.some(m => /^demo/i.test(m.id)) || D.boten.some(b => /^demo/i.test(b.id)) ? `<button type="button" class="knop licht roodtekst" data-doe="proefwissen">${ico('prullenbak')}Proefgegevens weghalen</button>` : ''}</div><p class="stil" id="proefstand"></p>`}</section>
+      ${uit.length ? `<details class="blok"><summary>Uit de vloot <small>${uit.length}</small></summary><div class="rijen">${uit.slice(0, 200).map(p => `<a class="rij" href="#/boot/${encodeURIComponent(p.b.id)}">${tagLos({ status: 'onb', b: p.b })}<span class="r-t"><b>${esc(L.typeNaam(p.b))}</b><small>${esc(locNaam(p.b.locatie))}</small></span>${ico('rechts')}</a>`).join('')}</div></details>` : ''}</div></main>`;
+  }
+  async function leegmaken() {
+    const soort = await new Promise(res => { let u = null; venster(`${vKop('Hele vloot eruit')}<p>Voor een nieuwe start: alle gekozen items gaan uit de vloot. Daarna voeg je ze los toe met de juiste gegevens. De geschiedenis blijft in de Google Sheet staan.</p><form><fieldset><legend>Wat gaat eruit?</legend><div class="keuzes">${L.CAT_VOLGORDE.map(c => `<label class="keus"><input type="checkbox" name="c" value="${c}" checked><span>${L.CATEGORIE[c].meer} (${items(b => b.categorie === c).length})</span></label>`).join('')}</div></fieldset><label class="veld"><span>Typ LEEG om door te gaan</span><input name="ok" autocomplete="off" autocapitalize="characters"></label><div class="knoppen"><button class="knop rood" type="submit" disabled>Eruit halen</button><button type="button" class="knop licht" data-dicht>Annuleren</button></div></form>`, (d, dicht) => { const f = $('form', d); f.oninput = () => { $('.rood', f).disabled = f.ok.value.trim().toUpperCase() !== 'LEEG' || !$$('[name=c]:checked', f).length; }; f.onsubmit = (e) => { e.preventDefault(); u = $$('[name=c]:checked', f).map(x => x.value); dicht(); }; d.addEventListener('close', () => res(u)); }); });
+    if (!soort) return;
+    const ids = items(b => soort.includes(b.categorie)).map(p => p.b.id);
+    for (let i = 0; i < ids.length; i += 200) await slaBeheer({ actie: 'wijzigen', ids: ids.slice(i, i + 200), velden: { status: 'uit de vloot' } }, 'uit', 'Nieuwe start van de vlootlijst');
+    teken(true); toast(ids.length + ' items zijn uit de vloot');
+  }
+  // Zet de proefgegevens (bouwjaren, motoren, zeilen, historie) in de echte sheet, in porties
+  async function proefVullen() {
+    const P = window.DEMO_DATA(new Date()), st = $('#proefstand'), echt = (id) => !/^demo/i.test(id), heb = new Set(D.boten.map(b => b.id).filter(echt));
+    const nieuw = P.boten.filter(b => !heb.has(b.id)), pas = P.boten.filter(b => heb.has(b.id) && b.bouwjaar && (!item(b.id).b.bouwjaar || item(b.id).b.opmerking === 'Proefgegevens')), ids = new Set(P.boten.map(b => b.id)), ms = P.meldingen.filter(m => ids.has(m.bootId)), log = P.materiaal.log;
+    if (!(await vraag('Proefgegevens toevoegen', nieuw.length + ' zeilen en motoren, bij ' + pas.length + ' boten een bouwjaar en prijs, en ' + ms.length + ' meldingen met verzonnen namen. Proefmeldingen die er al in staan, worden vervangen. Dit duurt een paar minuten; houd de pagina open.', 'Toevoegen'))) return;
+    const per = (l, n) => { const u = []; for (let i = 0; i < l.length; i += n) u.push(l.slice(i, i + n)); return u; }, taken = [{ actie: 'proefwissen' }];
+    per(nieuw, 150).forEach(x => taken.push({ actie: 'toevoegen', items: x.map(b => Object.assign({ opmerking: 'Proefgegevens' }, b)) }));
+    per(pas, 150).forEach(x => taken.push({ actie: 'paspoorten', items: x.map(b => ({ id: b.id, bouwjaar: b.bouwjaar, aanschafjaar: b.aanschafjaar, aanschafprijs: b.aanschafprijs, opmerking: 'Proefgegevens' })) }));
+    per(ms, 250).forEach(x => taken.push({ actie: 'meldingen', meldingen: x.map(m => Object.assign({ week: L.weekLabel(m.datum, D.weken) }, m)) }));
+    per(log, 200).forEach(x => taken.push({ actie: 'materiaal', regels: x }));
+    for (let i = 0; i < taken.length; i++) { st.textContent = 'Bezig: stap ' + (i + 1) + ' van ' + taken.length; const r = await Api.post(taken[i]).catch(() => ({ ok: false, fout: 'geen verbinding' })); if (!r.ok) { st.textContent = 'Gestopt bij stap ' + (i + 1) + ': ' + (r.fout || 'onbekende fout') + '. Je kunt het opnieuw proberen, er ontstaan geen dubbele regels.'; return; } }
+    try { D = await Api.ververs(); } catch (e) { } teken(true); toast('Proefgegevens toegevoegd');
+  }
+  function scrStickers(q) {
+    const id = q.get('id'), cat = L.CATEGORIE[q.get('cat')] ? q.get('cat') : 'boot', loc = q.get('loc') || plek() || plekken()[0].id, type = q.get('type') || '', opslag = q.get('cat') === 'opslag';
+    const basis = location.origin + location.pathname.replace(/index\.html$/, ''), incat = items(b => b.categorie === cat && b.locatie === loc);
+    const l = id ? [item(id)].filter(Boolean) : incat.filter(p => !type || p.b.type === type).sort((a, b) => typeSort(a.b.type, b.b.type) || L.natuurlijk(a.b.soort || '', b.b.soort || '') || opNummer(a, b));
+    const sticker = (url, t, s) => { const qr = window.qrcode(0, 'M'); qr.addData(url); qr.make(); return `<div class="sticker">${qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true })}<b>${esc(t)}</b><small>${esc(s)}</small></div>`; };
+    app.innerHTML = kop('QR-stickers', { terug: id ? '#/boot/' + encodeURIComponent(id) : '#/beheer', tabs: false }) + `<main class="breed"><div class="nietprinten">${id ? '' : `<div class="filters"><label><span>Soort</span><select data-filter="cat">${L.CAT_VOLGORDE.map(c => `<option value="${c}"${!opslag && c === cat ? ' selected' : ''}>${L.CATEGORIE[c].meer}</option>`).join('')}<option value="opslag"${opslag ? ' selected' : ''}>Materiaalopslag</option></select></label>${opslag ? '' : `<label><span>Locatie</span><select data-filter="loc">${plekken().map(x => `<option value="${x.id}"${x.id === loc ? ' selected' : ''}>${esc(x.naam)}</option>`).join('')}</select></label><label><span>Type</span><select data-filter="type"><option value="">Alle types</option>${[...new Set(incat.map(p => p.b.type))].sort(typeSort).map(t => `<option${t === type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`}</div>`}
+      <button type="button" class="knop" data-doe="print">${ico('printer')}${opslag ? 'Print de codes' : 'Print ' + meer(l.length, 'sticker', 'stickers')}</button><p class="stil">De code blijft geldig als een boot verhuist of een ander nummer krijgt.${TEST ? ' Stickers uit de testversie openen de testversie.' : ''}</p></div>
+      <div class="stickers">${opslag ? plekken().map(x => sticker(basis + '?m=' + encodeURIComponent(x.id), 'Materiaal', x.naam)).join('') : l.map(p => sticker(basis + '?b=' + encodeURIComponent(p.b.id), naam(p.b), 'Vinea materiaal, alleen voor staf')).join('') || '<p class="leeg">Niets gevonden met deze keuze.</p>'}</div></main>`;
   }
 
+  // ---------- acties via knoppen (data-doe) ----------
+  const DOE = {
+    kiesplek: (el) => venster(vKop('Waar ben je?') + `<div class="plekken">${plekken().map(l => l.id).concat(el.dataset.extra ? L.ZEILMAKER : []).map(l => `<button type="button" class="plekgroot" data-doe="plek" data-id="${l}" data-naar="${esc(el.dataset.naar)}" data-dicht>${ico(isMaker(l) ? 'schaar' : 'plek')}<span>${esc(locNaam(l))}</span></button>`).join('')}</div>`),
+    plek: (el) => { const id = el.dataset.id, n = el.dataset.naar; keuze = null; zetPlek(id); if (/[=/]$/.test(n) && n !== '#/') vervang(n + id); else if (location.hash === n || (!location.hash && n === '#/')) teken(true); else vervang(n); },
+    zeil: (el) => zeilVenster(el.dataset.id),
+    kiesaan: () => { keuze = keuze ? null : new Set(); teken(true); },
+    kieszeil: (el) => { const id = el.dataset.id; if (keuze.has(id)) keuze.delete(id); else keuze.add(id); teken(true); },
+    keuzenaar: (el) => zeilenNaar([...keuze], el.dataset.naar),
+    zeilnaar: (el) => zeilenNaar([el.dataset.id], el.dataset.naar),
+    zeilterug: (el) => zeilenNaar([el.dataset.id], el.dataset.naar),
+    artikel: (el) => artikelVenster(el.dataset.id, el.dataset.loc),
+    foto: (el) => venster(`<button type="button" class="rond fotodicht" data-dicht aria-label="Sluiten">${ico('kruis')}</button><img class="fotogroot" src="${$('img', el).src}" alt="Foto">`),
+    alles: (el) => { $('#gesch').innerHTML = geschiedenis(item(el.dataset.id), true); },
+    intrek: async (el) => { const id = el.dataset.id, boot = el.dataset.boot; if (!(await vraag('Melding intrekken', 'De melding telt dan niet meer mee. In de Google Sheet blijft hij staan.', 'Intrekken'))) return; await sla([{ bootId: boot, type: 'intrekking', refs: [id] }]); teken(true); toast('Melding ingetrokken'); },
+    klus: async (el) => {
+      if (!magMelden()) return; const a = el.dataset.actie, T = { opgepakt: ['Klus oppakken', 'Ik pak dit op', 'Wanneer doe je het?', 'Mag leeg blijven. Bijvoorbeeld: zaterdag in de werkplaats'], besteld: ['Onderdeel besteld', 'Besteld', 'Wat is er besteld, en wanneer komt het?', 'Mag leeg blijven'], teruggegeven: ['Klus teruggeven', 'Teruggeven', 'Wat is er al gedaan?', 'Mag leeg blijven'] }[a];
+      const t = await vraag(T[0], '', T[1], { veld: T[2], hint: T[3] }); if (t === null) return;
+      const r = await sla([{ bootId: el.dataset.boot, type: 'klus', actie: a, refs: [el.dataset.ref], beschrijving: t }]); teken(true); toast({ opgepakt: 'De klus staat op jouw naam', besteld: 'Staat als besteld', teruggegeven: 'De klus is weer vrij' }[a], { ongedaan: () => ongedaan(r) });
+    },
+    allebesteld: async (el) => { if (!magMelden()) return; const t = await vraag('Onderdeel besteld', '', 'Besteld', { veld: 'Wat is er besteld, en wanneer komt het?', hint: 'Mag leeg blijven' }); if (t === null) return; const r = await sla(el.dataset.refs.split(',').map(x => x.split('|')).map(([b, m]) => ({ bootId: b, type: 'klus', actie: 'besteld', refs: [m], beschrijving: t }))); teken(true); toast('Staat als besteld', { ongedaan: () => ongedaan(r) }); },
+    staaf: (el) => { $$('.staaf').forEach(x => x.classList.toggle('aan', x === el)); $('#staaftekst').textContent = el.dataset.tekst; },
+    print: () => window.print(),
+    leegmaken, proefvullen: proefVullen,
+    proefwissen: async (el) => { if (!(await vraag('Proefgegevens weghalen', 'Alle verzonnen zeilen, motoren, bouwjaren, prijzen en meldingen gaan uit de Google Sheet. Echte meldingen blijven staan.', 'Weghalen', { rood: true }))) return; el.disabled = true; el.textContent = 'Bezig…'; const r = await Api.post({ actie: 'proefwissen' }).catch(() => ({ ok: false, fout: 'Geen verbinding' })); if (!r.ok) { el.disabled = false; el.textContent = 'Opnieuw proberen'; return toast(r.fout || 'Dat lukte niet'); } D = await Api.ververs(); teken(true); toast('Proefgegevens zijn weg'); },
+    demoherstel: async () => { if (!(await vraag('Proefgegevens terugzetten', 'Alles wat je op dit apparaat in de testversie hebt gedaan, wordt gewist.', 'Terugzetten'))) return; await Api.herstelDemo(); Api.wis(Api.P + 'recent'); D = await Api.ververs(); teken(true); toast('Proefgegevens teruggezet'); },
+    wissel: () => { Api.wis(Api.P + 'user'); Api.wis(Api.P + 'recent'); ga('#/ik?code=1'); },
+    uitloggen: () => { ['user', 'toegang', 'recent', 'loc'].forEach(k => Api.wis(Api.P + k)); Api.wisCache(); D = null; ga('#/'); toast('Je bent uitgelogd'); },
+    opnieuw: (el) => Api.opnieuw(el.dataset.q),
+    weggooien: async (el) => { if (await vraag('Melding weggooien', 'Deze melding is niet opgeslagen en gaat verloren.', 'Weggooien', { rood: true })) { await Api.weggooien(el.dataset.q); D = Api.gegevens(); teken(true); } }
+  };
   document.addEventListener('click', (e) => {
-    const z = e.target.closest('[data-zoom]');
-    if (z) { const o = document.createElement('div'); o.className = 'zoom'; o.innerHTML = `<img src="${z.src}" alt="">`; o.onclick = () => o.remove(); document.body.appendChild(o); }
+    const r = e.target.closest('[data-ronde]'); if (r) Api.schrijf(Api.P + 'ronde', r.dataset.ronde);
+    const t = e.target.closest('[data-terug]'); if (t && stapel.length > 1 && stapel[stapel.length - 2] === t.getAttribute('href')) { e.preventDefault(); history.back(); return; }
+    const el = e.target.closest('[data-doe]'); if (el && DOE[el.dataset.doe] && Date.now() - opgeslagen > 300) DOE[el.dataset.doe](el);
+  });
+  document.addEventListener('change', async (e) => {
+    const t = e.target;
+    if (t.matches('[data-filter]')) { const [p, qs] = location.hash.split('?'), q = new URLSearchParams(qs || ''), v = t.type === 'checkbox' ? (t.checked ? '1' : '') : t.value; if (v) q.set(t.dataset.filter, v); else q.delete(t.dataset.filter); if (t.dataset.filter === 'cat') q.delete('type'); const s = q.toString(); vervang(p + (s ? '?' + s : '')); }
+    if (t.matches('[data-rolwissel]')) {
+      const n = +t.value; keuze = null;
+      if (!n) { Api.wis(Api.K.toegang); Api.wis(Api.P + 'user'); ga('#/'); return; }
+      Api.schrijf(Api.K.toegang, { code: String(n), niveau: n, v: 4 }); Api.schrijf(Api.P + 'user', { naam: (user() || {}).naam || 'Tester', rol: ['', 'Instructeur', 'Zeilcoach', 'Kluscommissie', 'Beheerder'][n] });
+      if (!D) D = await Api.ververs(); if (nodig(location.hash) > n || /^#\/ik/.test(location.hash)) ga('#/'); else teken(true);
+    }
   });
 
+  // ---------- navigatie ----------
+  const stapel = [], hoogte = {};   // om bij "terug" weer op dezelfde plek in de lijst uit te komen
+  const ga = (h) => { if ((location.hash || '#/') === h) teken(); else if (stapel.length > 1 && stapel[stapel.length - 2] === h) history.back(); else location.hash = h; };
+  const vervang = (h) => { if (location.hash === h) teken(true); else { stapel.pop(); location.replace(h); } };
+  function nodig(h) {
+    const p = (h || '#/').slice(1).split('?')[0].split('/').filter(Boolean);
+    if (p[0] === 'locatie' || (p[0] === 'materiaal' && p[1])) return 2;
+    if (p[0] === 'klussen' || p[0] === 'verplaatsen' || p[0] === 'vloot' || p[2] === 'paspoort') return 3;
+    if (['beheer', 'toevoegen', 'stickers'].includes(p[0]) || p[2] === 'wijzigen') return 4;
+    return 1;
+  }
+  const FORMULIER = /^#\/(boot\/[^/]+\/(schade|reparatie|controle|wijzigen)|materiaal\/|verplaatsen|toevoegen|ik|stickers)/;
+  function teken(zelfde) {
+    const h = location.hash || '#/', [p, qs] = h.slice(1).split('?'), q = new URLSearchParams(qs || ''), s = p.split('/').filter(Boolean).map(decodeURIComponent);
+    const y = window.scrollY, uit = $$('details[open][data-k]').map(d => d.dataset.k);
+    document.body.classList.toggle('kiest', !!keuze && s[0] === 'zeilen');
+    if (s[0] !== 'zeilen') keuze = null;
+    if (s[0] !== 'ik' && s[2] !== 'controle') Api.wis(Api.P + 'ronde');
+    if (s[0] === 'ik') scrIk(q);
+    else if (!niveau() || !D) scrWelkom(s[0] === 'toegang' ? q.get('terug') : h);
+    else if (nodig(h) > niveau()) { location.replace('#/ik?nodig=' + nodig(h) + '&terug=' + encodeURIComponent(h)); return; }
+    else if (!s.length) { if (q.get('loc')) zetPlek(q.get('loc')); scrStart(); }
+    else if (s[0] === 'boot' && s[2] === 'schade') scrSchade(s[1]);
+    else if (s[0] === 'boot' && s[2] === 'reparatie') scrReparatie(s[1], q);
+    else if (s[0] === 'boot' && s[2] === 'controle') scrControle(s[1]);
+    else if (s[0] === 'boot' && s[2] === 'paspoort') scrPaspoort(s[1]);
+    else if (s[0] === 'boot' && s[2] === 'wijzigen') scrWijzigen(s[1]);
+    else if (s[0] === 'boot') scrItem(s[1]);
+    else if (s[0] === 'zeilen') scrZeilen(q);
+    else if (s[0] === 'materiaal' && ['tellen', 'verplaatsen'].includes(s[1])) scrMatLijst(s[1], q);
+    else if (s[0] === 'materiaal') scrMateriaal(q);
+    else if (s[0] === 'locatie') scrOverzicht(s[1]);
+    else if (s[0] === 'klussen') scrKlussen(q);
+    else if (s[0] === 'verplaatsen') scrVerplaatsen(q);
+    else if (s[0] === 'vloot' && s[1] === 'vervanging') scrVervanging(q);
+    else if (s[0] === 'vloot') scrVloot(q);
+    else if (s[0] === 'toevoegen') scrToevoegen(q);
+    else if (s[0] === 'beheer') scrBeheer();
+    else if (s[0] === 'stickers') scrStickers(q);
+    else scrStart();
+    toonStand();
+    if (zelfde) { uit.forEach(k => { const d = $(`details[data-k="${CSS.escape(k)}"]`); if (d) d.open = true; }); window.scrollTo(0, y); }
+    const t = $('.kt h1'); document.title = (t ? t.textContent + ' · ' : '') + 'Materiaaloverzicht Vinea';
+  }
+  window.addEventListener('hashchange', () => {
+    const h = location.hash || '#/', terug = stapel.length > 1 && stapel[stapel.length - 2] === h;
+    if (terug) stapel.pop(); else stapel.push(h);
+    $$('dialog').forEach(d => d.close());
+    teken(); window.scrollTo(0, terug ? hoogte[h] || 0 : 0);
+    if (Api.ouder(90)) ververs().catch(() => { });
+  });
+  window.addEventListener('scroll', () => { hoogte[location.hash || '#/'] = window.scrollY; }, { passive: true });
+
+  // Het scherm bijwerken met nieuwe gegevens. Niet terwijl iemand iets invult, zoekt of net op een knop drukt.
+  let vinger = 0;
+  document.addEventListener('pointerdown', () => { vinger = Date.now(); }, { passive: true });
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { vinger = 0; }, { passive: true }));
+  function bijwerken() {
+    if (Date.now() - vinger < 1500) { setTimeout(bijwerken, 250); return; }
+    const z = $('.zoek input'), a = document.activeElement;
+    if (!FORMULIER.test(location.hash) && !$('dialog[open]') && !(z && z.value) && !(a && a.matches('main input:not([type=checkbox]), main select, main textarea'))) teken(true);
+  }
+
+  // Nieuwe gegevens ophalen op de achtergrond
+  let haalt = false;
+  async function ververs() {
+    if (haalt || !niveau()) return; haalt = true;
+    try {
+      D = await Api.ververs(); bijwerken();
+    } catch (e) {
+      if (e.toegang) { D = null; Api.wis(Api.K.toegang); if (!/^#\/ik/.test(location.hash)) location.replace('#/ik?veranderd=1&terug=' + encodeURIComponent(location.hash || '#/')); }
+      else if (e.uitleg && !D) app.innerHTML = `<main class="welkom"><p>${esc(e.message)}</p></main>`;
+      else throw e;
+    } finally { haalt = false; }
+  }
+  Api.naVersturen.push(() => {
+    D = Api.gegevens() || D;
+    if (!Api.stand().wacht) { $$('.wv').forEach(e => e.remove()); $$('.gb.wacht').forEach(e => e.classList.remove('wacht')); }
+    if (Api.LIVE) setTimeout(() => ververs().catch(() => { }), 800);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Api.ouder(60)) ververs().catch(() => { }); });
+
   (async function start() {
-    app.innerHTML = '<div class="laden">Laden…</div>';
-    // Opgeslagen code opnieuw laten controleren (codes kunnen per seizoen veranderen)
-    const t = toegang();
-    if (t && t.code) {
-      try { const n = await codeNiveau(t.code); if (n) bewaarToegang(t.code, n); else localStorage.removeItem('vm_toegang'); } catch (e) { }
-    } else { try { localStorage.removeItem('vm_toegang'); } catch (e) { } }
-    if (niveau() >= 1) {
-      try { await herlaad(); }
-      catch (e) {
-        if (e.toegang) { try { localStorage.removeItem('vm_toegang'); } catch (x) { } D = null; }
-        else { app.innerHTML = '<main><p class="err">De gegevens konden niet worden geladen. Controleer je verbinding en probeer het opnieuw.</p></main>'; return; }
-      }
+    const z = new URLSearchParams(location.search), b = z.get('b'), m = z.get('m');
+    if (b) history.replaceState(null, '', location.pathname + '#/boot/' + encodeURIComponent(b));
+    else if (m) history.replaceState(null, '', location.pathname + '#/materiaal?loc=' + encodeURIComponent(m));
+    stapel.push(location.hash || '#/');
+    if (!niveau()) { teken(); return; }
+    D = await Api.uitCache();
+    if (D) { teken(); ververs().catch(() => { }); }
+    else {
+      app.innerHTML = `<main class="welkom"><img src="img/vinea-logo.svg" alt="Vinea" width="150" height="36"><p class="stil">Gegevens ophalen…</p></main>`;
+      try { await ververs(); if (D) teken(); }
+      catch (e) { app.innerHTML = `<main class="welkom"><img src="img/vinea-logo.svg" alt="Vinea" width="150" height="36"><h1>Geen verbinding</h1><p>De gegevens konden niet worden opgehaald. Heb je bereik?</p><button type="button" class="knop groot" onclick="location.reload()">Opnieuw proberen</button></main>`; }
     }
-    const mq = new URLSearchParams(location.search).get('m');
-    if (mq) { history.replaceState(null, '', location.pathname + '#/materiaal?loc=' + encodeURIComponent(mq)); }
-    const b = new URLSearchParams(location.search).get('b');
-    if (b) { history.replaceState(null, '', location.pathname + '#/boot/' + encodeURIComponent(b)); }
-    window.addEventListener('hashchange', route);
-    route();
+    Api.verstuur();
   })();
+
+  // Zonder bereik openen, en vanzelf overstappen op een nieuwe versie van de site (niet terwijl iemand iets invult)
+  if ('serviceWorker' in navigator && location.protocol === 'https:' || /^localhost$/.test(location.hostname) && 'serviceWorker' in navigator && cfg.SW !== false) {
+    const had = !!navigator.serviceWorker.controller; let nieuw = false;
+    const wissel = () => { if (nieuw && !FORMULIER.test(location.hash) && !$('dialog[open]')) location.reload(); };
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { nieuw = true; wissel(); } });
+    window.addEventListener('hashchange', () => setTimeout(wissel, 50));
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => {
+      let t = Date.now(); document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - t > 600000) { t = Date.now(); r.update().catch(() => { }); } });
+    }).catch(() => { });
+  }
 })();

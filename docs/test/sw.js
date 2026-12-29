@@ -1,6 +1,6 @@
 // Zorgt dat de site meteen opent, ook zonder bereik op de steiger.
 // Bij elke nieuwe versie van de site: pas VERSIE hieronder aan én het getal achter ?v= in index.html (doet versie.sh).
-const VERSIE = 53;
+const VERSIE = 54;
 const NAAM = 'materiaal-' + self.registration.scope + '-' + VERSIE, V = '?v=' + VERSIE;
 const BESTANDEN = ['./', 'css/app.css' + V, 'js/iconen.js' + V, 'js/config.js' + V, 'js/logica.js' + V, 'js/demo-lijsten.js' + V, 'js/demo-data.js' + V, 'js/api.js' + V, 'js/app.js' + V, 'js/qrcode.js' + V, 'fonts/kop.woff2', 'fonts/figtree.woff2', 'img/vinea-logo.svg', 'img/vinea-logo-wit.svg', 'img/icoon.svg'];
 

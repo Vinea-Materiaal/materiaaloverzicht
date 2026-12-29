@@ -34,7 +34,7 @@ def vul():
     ctl(zet={'tab': 'Minimum', 'rijen': [['locatie', 'artikel', 'minimum']] + [[m['locatie'], m['artikel'], m['minimum']] for m in d['materiaal']['minimum']]}); ctl(wislog=1)
 
 if __name__ == '__main__':
-    srv = subprocess.Popen(['node', os.path.join(HIER, 'server.js'), str(POORT), SITE, os.path.join(REPO, 'apps-script', 'Code-versie-6.gs') if LIVE else '-'], stdout=subprocess.PIPE)
+    srv = subprocess.Popen(['node', os.path.join(HIER, 'server.js'), str(POORT), SITE, os.path.join(REPO, 'apps-script', 'Code.gs') if LIVE else '-'], stdout=subprocess.PIPE)
     srv.stdout.readline()
     try:
         if LIVE: vul()
