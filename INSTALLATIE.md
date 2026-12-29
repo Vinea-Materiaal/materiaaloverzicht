@@ -47,3 +47,19 @@ Nieuw: de toegangscodes staan in de sheet en worden door het script gecontroleer
 
 Niveaus: 1 instructeur · 2 schipper, zeilcoach · 3 HI, kluscommissie · 4 beheerder.
 Zonder geldige code geeft het script geen gegevens meer terug.
+
+## Update naar versie 6 (zeilen, motoren, bootpaspoort) · klaargezet, nog niet live
+
+Het script staat in `apps-script/Code-versie-6.gs`. Versie 5 zit hierin.
+Eerst het script, dan de site. De huidige site blijft op het nieuwe script gewoon werken.
+
+1. Maak een kopie van de Google Sheet (Bestand › Kopie maken).
+2. Controleer in het tabblad **Instellingen** of er vier eigen codes staan. Nieuwe codes werken meteen.
+3. Extensies › Apps Script › selecteer alles in `Code.gs`, plak de inhoud van `apps-script/Code-versie-6.gs` en sla op.
+4. Kies bovenin de functie **bijwerken** en klik op Uitvoeren. De sheet krijgt de tabbladen **Zeilen** en **Types**, extra kolommen bij Boten en Meldingen, en de plek Zeilmaker. Bestaande gegevens blijven staan.
+5. Implementeren › Implementaties beheren › potloodje › Versie: **Nieuwe versie** › Implementeren. De URL blijft hetzelfde.
+6. Daarna de site: `./naar-live.sh`, controleren, commit en push. `Code.gs` kan dan vervangen worden door versie 6.
+
+### Wat pas je waar aan
+- **Op de site** (beheercode): boten, motoren, zeilen en ander materiaal toevoegen, gegevens wijzigen, uit de vloot halen, stickers printen, proefgegevens toevoegen of weghalen.
+- **In de sheet**: codes (Instellingen), weekrooster (Weken), onderdelen per type (Onderdelen), levensduur, nieuwprijs en checklist per type (Types), minimumaantallen (Minimum), een foute melding verbergen (Meldingen, kolom `verborgen`).
